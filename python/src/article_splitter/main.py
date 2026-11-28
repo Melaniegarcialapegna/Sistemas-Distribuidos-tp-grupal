@@ -19,6 +19,7 @@ class ArticleSplitterWorker(BaseWorker):
         super().__init__(BATCH_SIZE, HOST)
         self._create_output_queue(YEAR_OUTPUT_QUEUE_NAME)
         self._create_output_queue(TOKENIZER_OUTPUT_QUEUE_NAME)
+        self.forward_empty_batches = True
         self.eof_coordinator = QueueEofCoordinator(
             replica_id=REPLICA_ID,
             previous_stage_replicas=PREVIOUS_STAGE_REPLICAS,

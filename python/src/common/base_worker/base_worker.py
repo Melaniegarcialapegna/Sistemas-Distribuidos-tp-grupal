@@ -23,6 +23,8 @@ class BaseWorker(ABC):
         self._stopping = False
         self.suscribe_signal()
         self.output_handler = middleware.RabbitMQHandler(self.host)
+        self._current_batch_id = None # batch_id del batch que se esta procesando
+        self.forward_empty_batches = False  
 
     def start(self):
         try:
@@ -59,15 +61,15 @@ class BaseWorker(ABC):
         batch.append(item)
         queue_counts = self.emitted_counts.setdefault(client_id, {})
         queue_counts[target_key] = queue_counts.get(target_key, 0) + 1
-        if len(batch) >= self.batch_size:
+        if self._current_batch_id is None and len(batch) >= self.batch_size: 
             self.flush_batch(client_id, destination, routing_keys)
 
-    def flush_batch(self, client_id, destination, routing_keys=None):
+    def flush_batch(self, client_id, destination, routing_keys=None, force=False):
         target_key = (destination, tuple(routing_keys) if routing_keys else None)
         batch = self.outgoing_batches.get(client_id, {}).pop(target_key, [])
-        if not batch:
+        if not batch and not force:
             return 
-        message = msg.BatchMessageType(batch, client_id)
+        message = msg.BatchMessageType(batch, client_id, self._current_batch_id)
         self.output_handler.send(
             destination,
             message_protocol.internal.TLVSerializer.serialize_message(message),
@@ -88,9 +90,18 @@ class BaseWorker(ABC):
         self.eof_coordinator.on_data_processed(data_message.from_client_id, 1)  # Notify that one message has been processed
 
     def visit_batch(self, batch_message):
-        for payload in batch_message.payload:
-            self.process_data(batch_message.from_client_id, payload)
-        self.eof_coordinator.on_data_processed(batch_message.from_client_id, len(batch_message.payload))  # Notify that multiple messages have been processed
+        client_id = batch_message.from_client_id
+        self._current_batch_id = batch_message.batch_id
+        try:
+            for payload in batch_message.payload:
+                self.process_data(client_id, payload)
+            self._flush_pending(client_id)
+        except Exception:
+            self.outgoing_batches.pop(client_id, None) #descarto lo emitido a medias
+            raise
+        finally:
+            self._current_batch_id = None
+        self.eof_coordinator.on_data_processed(client_id, len(batch_message.payload))
 
     def visit_eof(self, eof_message):
         self.eof_coordinator.on_eof(eof_message.from_client_id, eof_message.payload[0])  # Notify that an EOF has been received with the count of messages processed
@@ -126,6 +137,15 @@ class BaseWorker(ABC):
                     routing_keys=[rk],
                 )
         self.outgoing_batches.pop(client_id, None)
+
+    def _flush_pending(self, client_id):
+        """Envia lo emitido por el batch actual"""
+        send_empty = self.forward_empty_batches and self.result_query_id is None
+        for queue_name in self.output_queues:
+            self.flush_batch(client_id, queue_name, force=send_empty)
+        for exchange_name, r_keys in self.output_exchanges.items():
+            for rk in r_keys:
+                self.flush_batch(client_id, exchange_name, routing_keys=[rk])
 
     def _create_output_queue(self, queue_name):
         if queue_name not in self.output_queues:

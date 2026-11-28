@@ -21,6 +21,7 @@ class YearFilterWorker(BaseWorker):
         self._create_output_queue(q2_output_queue_name)
         self.q1_output_queue_name = q1_output_queue_name
         self.q2_output_queue_name = q2_output_queue_name
+        self.forward_empty_batches = True
         self.eof_coordinator = QueueEofCoordinator(
             replica_id=replica_id,
             previous_stage_replicas=previous_stage_replicas,

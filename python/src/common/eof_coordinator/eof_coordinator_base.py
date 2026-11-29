@@ -36,6 +36,12 @@ class EofCoordinator(ABC):
     def on_control(self, control_message, client_id):
         pass  
 
+    def on_batch_processed(self, client_id, seq):
+        pass
+
+    def already_processed(self, client_id, seq):
+        return False
+
     # Helpers
 
     def _get_client_state(self, client_id):

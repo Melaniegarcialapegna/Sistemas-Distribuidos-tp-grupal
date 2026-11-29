@@ -1,3 +1,4 @@
+import json
 import logging
 from common.base_worker import BaseWorker
 from common.eof_coordinator.queue_eof_coordinator import QueueEofCoordinator

@@ -190,6 +190,8 @@ class TestWatchdog(unittest.TestCase):
         self.assertTrue(wd.is_leader)
         self.assertEqual(wd.leader_id, 1)
 
+        wd._join_revive_threads(timeout=2.0)
+
         # Y revive al nodo 2 que estaba caído (status != "running")
         self.mock_docker.containers.get.assert_called_with("watchdog_2")
         self.mock_container.start.assert_called()
@@ -217,6 +219,7 @@ class TestWatchdog(unittest.TestCase):
         wd.received_heartbeats["watchdog_2"] = time.time() - 5.0
 
         wd.become_leader()
+        wd._join_revive_threads(timeout=2.0)
 
         self.mock_docker.containers.get.assert_called_with("watchdog_2")
         self.mock_container.restart.assert_called_once()
@@ -343,6 +346,7 @@ class TestWatchdog(unittest.TestCase):
         wd.received_heartbeats["watchdog_0"] = time.time() - 5.0
 
         wd._check_timeouts()
+        wd._join_revive_threads(timeout=2.0)
 
         # Como es líder, revive a watchdog_0
         self.mock_docker.containers.get.assert_called_with("watchdog_0")

@@ -519,9 +519,9 @@ def generate_watchdogs(count, watchlist):
     - REPLICA_ID={i}
     - TOTAL_WATCHDOGS={count}
     - HEARTBEAT_INTERVAL=1.0
-    - HEARTBEAT_TIMEOUT=5.0
-    - INITIAL_GRACE_PERIOD=10.0
-    - REVIVE_GRACE_PERIOD=10.0
+    - HEARTBEAT_TIMEOUT=15.0
+    - INITIAL_GRACE_PERIOD=15.0
+    - REVIVE_GRACE_PERIOD=20.0
     - ELECTION_TIMEOUT=2.0
     - HEARTBEAT_EXCHANGE_NAME=heartbeat_exchange
     - WATCHDOG_EXCHANGE_NAME=watchdog_exchange

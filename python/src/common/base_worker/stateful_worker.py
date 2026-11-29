@@ -44,6 +44,8 @@ class StatefulWorker(BaseWorker):
 
         for payload in batch_message.payload:
             self.process_data(client_id, payload)
+            if self.heartbeat_sender is not None:
+                self.heartbeat_sender.maybe_send()
 
         delta = self.build_batch_delta(client_id)
         if delta is not None:

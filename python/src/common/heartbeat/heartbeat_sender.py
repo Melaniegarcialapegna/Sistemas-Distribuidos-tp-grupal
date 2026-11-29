@@ -34,6 +34,7 @@ class BaseHeartbeatSender:
         self.service_name = service_name
         self.exchange_name = exchange_name
         self.interval = float(interval)
+        self._last_sent_at: float | None = None
 
     def send(self) -> None:
         """Serializa y publica un heartbeat en el exchange configurado."""
@@ -46,27 +47,6 @@ class BaseHeartbeatSender:
             self.middleware_handler.broadcast(self.exchange_name, payload)
         except Exception as e:
             logger.error(f"[{self.service_name}] Error enviando heartbeat: {e}")
-
-
-class ManualHeartbeatSender(BaseHeartbeatSender):
-    """
-    Emisor de heartbeats bajo demanda para loops que no corren sobre el event loop de Pika
-    (por ejemplo, un servidor bloqueado en socket.accept() con timeout).
-    """
-
-    def __init__(
-        self,
-        middleware_handler: MiddlewareHandler,
-        service_name: str,
-        exchange_name: str,
-        interval: float = 1.0,
-    ):
-        super().__init__(middleware_handler, service_name, exchange_name, interval)
-        self._last_sent_at: float | None = None
-
-    def send(self) -> None:
-        try:
-            super().send()
         finally:
             self._last_sent_at = time.monotonic()
 
@@ -77,6 +57,13 @@ class ManualHeartbeatSender(BaseHeartbeatSender):
             self.send()
             return True
         return False
+
+
+class ManualHeartbeatSender(BaseHeartbeatSender):
+    """
+    Emisor de heartbeats bajo demanda para loops que no corren sobre el event loop de Pika
+    (por ejemplo, un servidor bloqueado en socket.accept() con timeout).
+    """
 
 
 class HeartbeatSender(BaseHeartbeatSender):

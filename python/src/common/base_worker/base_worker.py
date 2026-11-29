@@ -118,6 +118,8 @@ class BaseWorker(ABC):
     def visit_batch(self, batch_message):
         for payload in batch_message.payload:
             self.process_data(batch_message.from_client_id, payload)
+            if self.heartbeat_sender is not None:
+                self.heartbeat_sender.maybe_send()
         self.eof_coordinator.on_data_processed(batch_message.from_client_id, len(batch_message.payload))  # Notify that multiple messages have been processed
 
     def visit_eof(self, eof_message):

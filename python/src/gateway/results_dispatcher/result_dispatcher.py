@@ -9,6 +9,7 @@ class ResultsDispatcher:
         self.clients = {}
         self.eofs_received = {}
         self.queries_done = {} #{client_od : finished_queries}
+        self.seen_batches = {}   # {(client_id, query_id): set(seq)}
 
     def handle(self, data):
         message = TLVDeserializer.deserialize_message(data)
@@ -45,6 +46,12 @@ class ResultsDispatcher:
         with lock:
             for query_id, rows in rows_by_query.items():
                 if query_id in self.expected_eofs:
+                    if query_id in self.queries_done.get(message.from_client_id, ()):
+                        continue   # query ya cerrada
+                    seen = self.seen_batches.setdefault((message.from_client_id, query_id), set())
+                    if message.batch_id in seen:
+                        continue
+                    seen.add(message.batch_id)
                     external.send_msg(client_socket,
                                       external.MsgType.QUERY_RESULT_BATCH,
                                       query_id, rows)

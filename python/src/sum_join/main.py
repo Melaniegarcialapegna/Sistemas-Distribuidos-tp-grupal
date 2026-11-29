@@ -1,17 +1,30 @@
 import logging
-from common.base_worker import BaseWorker
+import os
+from common.base_worker import StatefulWorker
 from common.eof_coordinator.exchange_eof_coordinator import ExchangeEofCoordinator
 from common.utils import get_env, get_worker_info
 
+HOST = os.environ.get("RABBITMQ_HOST")
+BATCH_SIZE = int(os.environ.get("BATCH_SIZE", 10))
+SUM_JOIN_EXCHANGE = os.environ.get("SUM_JOIN_EXCHANGE")
+AVERAGE_EXCHANGE = os.environ.get("AVERAGE_EXCHANGE")
+AVERAGE_FILTER_AMOUNT = int(os.environ.get("AVERAGE_FILTER_AMOUNT", 1))
+REPLICA_ID = os.environ.get("REPLICA_ID", "default_replica")
+PREVIOUS_STAGE_REPLICAS = int(os.environ.get("PREVIOUS_STAGE_REPLICAS", "1"))
 SUM_JOIN_KEY_PREFIX = "sum_join_exchange"
 AVERAGE_KEY_PREFIX = "average_exchange"
+SNAPSHOT_EVERY = int(os.environ.get("SNAPSHOT_EVERY", 1000))
+STATE_DIR = f"data/state/sum_join/worker_{REPLICA_ID}"
 
-
-class SumJoinWorker(BaseWorker):
-    def __init__(self, batch_size, host, sum_join_exchange, average_exchange, average_filter_amount, replica_id, previous_stage_replicas):
-        super().__init__(batch_size, host)
+class SumJoinWorker(StatefulWorker):
+    def __init__(
+        self, batch_size, host, sum_join_exchange, average_exchange,
+        average_filter_amount, replica_id, previous_stage_replicas,
+        state_dir, snapshot_every,
+    ):
+        super().__init__(batch_size, host, state_dir, snapshot_every)
         self.totals = {} #{client_id: [total_len, total_abstracts]}
-
+        self._pending_deltas = {}  # {client_id: [len_inc, abstracts_inc]}
         self.average_exchange = average_exchange
         self.average_routing_keys = [f"{AVERAGE_KEY_PREFIX}_{i}" for i in range(average_filter_amount)]
         self._create_output_exchange(average_exchange, self.average_routing_keys)
@@ -29,6 +42,7 @@ class SumJoinWorker(BaseWorker):
         total = self.totals.setdefault(client_id, [0, 0])
         total[0] += partial_len
         total[1] += partial_abstracts
+        self._record_batch_delta(client_id, partial_len, partial_abstracts)
 
     def _on_barrier(self,client_id):
         if client_id in self.totals:
@@ -41,6 +55,55 @@ class SumJoinWorker(BaseWorker):
         else:
             logging.info(f"Client {client_id}: no partial sums on this replica")
         self._flush_all(client_id)
+        self.update_state(client_id, "done", {"op": "client_done", "client_id": client_id})
+
+    def serialize_state(self):
+        return {
+            str(client_id): {
+                "total_len": entry[0],
+                "total_abstracts": entry[1]
+            }
+            for client_id, entry in self.totals.items()
+        }
+
+    def restore_snapshot(self, state):
+        self.totals = {
+            int(client_id): [
+                entry.get("total_len", 0),
+                entry.get("total_abstracts", 0),
+            ]
+            for client_id, entry in state.items()
+        }
+        self._pending_deltas.clear()
+
+    def apply_delta(self, delta):
+        client_id = int(delta["client_id"])
+        operation = delta.get("op")
+        if operation == "client_done":
+            self.totals.pop(client_id, None)
+        elif operation == "batch_update":
+            totals = self.totals.setdefault(client_id, [0, 0])
+            totals[0] += delta["len_delta"]
+            totals[1] += delta["abstracts_delta"]
+
+    def _record_batch_delta(self, client_id, len_inc, abstracts_inc):
+        pending = self._pending_deltas.setdefault(client_id, [0, 0])
+        pending[0] += len_inc
+        pending[1] += abstracts_inc
+
+    def build_batch_delta(self, client_id):
+        client_delta = self._pending_deltas.pop(client_id, None)
+        if not client_delta:
+            return None
+
+        len_inc, abstracts_inc = client_delta
+        return {
+            "op": "batch_update",
+            "client_id": client_id,
+            "len_delta": len_inc,
+            "abstracts_delta": abstracts_inc,
+        }
+
 
 def main():
     logging.basicConfig(level=logging.INFO)
@@ -50,13 +113,9 @@ def main():
     average_filter_amount = get_env("AVERAGE_FILTER_AMOUNT", int, default=1)
 
     worker = SumJoinWorker(
-        info.batch_size,
-        info.service.rabbitmq_host,
-        sum_join_exchange,
-        average_exchange,
-        average_filter_amount,
-        info.service.replica_id,
-        info.control.previous_stage_replicas,
+        BATCH_SIZE, HOST, SUM_JOIN_EXCHANGE, AVERAGE_EXCHANGE,
+        AVERAGE_FILTER_AMOUNT, REPLICA_ID, PREVIOUS_STAGE_REPLICAS, 
+        STATE_DIR, SNAPSHOT_EVERY,
     )
     logging.info(f"SumJoin replica {info.service.replica_id} started: "
                  f"listening {sum_join_exchange}/{SUM_JOIN_KEY_PREFIX}_{info.service.replica_id}, "

@@ -48,7 +48,7 @@ class StateManager:
 
         self._wal_file.write(json.dumps(record) + "\n")
         self._wal_file.flush()
-        os.fsync(self._wal_file.fileno())
+        #os.fsync(self._wal_file.fileno())
 
         self._lsn = next_lsn
         self._processed.add((client_id, batch_id))
@@ -71,7 +71,7 @@ class StateManager:
         with open(self._snapshot_tmp_path, "w", encoding="utf-8") as tmp_file:
             json.dump(snapshot_payload, tmp_file)
             tmp_file.flush()
-            os.fsync(tmp_file.fileno())
+            #os.fsync(tmp_file.fileno())
 
         os.replace(self._snapshot_tmp_path, self._snapshot_path)
         self._clean_wal()
@@ -110,12 +110,14 @@ class StateManager:
                     client_id = record["client_id"]
                     batch_id = record["batch_id"]
                     delta = record["delta"]
-                    lsn = record["lsn"]
+                    snapshot_lsn = record["lsn"]
                 except (json.JSONDecodeError, KeyError, TypeError) as err:
                     logging.warning("Skipping corrupt WAL line %d: %s", line_number, err)
                     continue
 
-                self._lsn = max(self._lsn, lsn)
+                if snapshot_lsn <= self._lsn:
+                    continue
+                self._lsn = max(self._lsn, snapshot_lsn)
                 self._processed.add((client_id, batch_id))
                 self._entries_since_snapshot += 1
                 deltas.append(delta)
@@ -128,5 +130,5 @@ class StateManager:
         self._wal_file.seek(0)
         self._wal_file.truncate(0)
         self._wal_file.flush()
-        os.fsync(self._wal_file.fileno())
+        #os.fsync(self._wal_file.fileno())
         self._entries_since_snapshot = 0

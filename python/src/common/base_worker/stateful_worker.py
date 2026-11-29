@@ -53,20 +53,6 @@ class StatefulWorker(BaseWorker):
 
         self.eof_coordinator.on_data_processed(client_id, len(batch_message.payload))
 
-    def visit_eof(self, eof_message):
-        client_id = eof_message.from_client_id
-
-        if self.state_manager.already_processed(client_id, _EOF_BATCH_ID):
-            return
-
-        super().visit_eof(eof_message)
-
-        self.state_manager.append(
-            client_id,
-            _EOF_BATCH_ID,
-            {"op": "eof", "client_id": client_id},
-        )
-
     def update_state(self, client_id, batch_id, delta):
         try:
             self.state_manager.append(client_id, batch_id, delta)

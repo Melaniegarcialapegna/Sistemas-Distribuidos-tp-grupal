@@ -73,6 +73,7 @@ class WordCounterWorker(StatefulWorker):
         self.emit(client_id, self.top_exchange_name, [sorted_counts], routing_keys=[routing_key]) # Enviamos los top k al top_queue
 
         self._flush_all(client_id)
+        self.update_state(client_id, "done", {"op": "client_done", "client_id": client_id})
 
     def serialize_state(self):
         return {
@@ -91,17 +92,19 @@ class WordCounterWorker(StatefulWorker):
             }
             for client_id, words in state.items()
         }
+        self._pending_deltas.clear()
 
     def apply_delta(self, delta):
         op = delta.get("op")
         client_id = delta["client_id"]
-        if op == "eof":
-            return
-        client_data = self.data.setdefault(client_id, {})
-        for word, (eng_delta, fre_delta, sent) in delta["words"].items():
-            entry = client_data.setdefault(word, [WordItem(word, 0, 0), False])
-            entry[0] = entry[0] + WordItem(word, eng_delta, fre_delta)
-            entry[1] = entry[1] or sent
+        if op == "client_done":
+            self.data.pop(client_id, None)
+        elif op == "batch_update":
+            client_data = self.data.setdefault(client_id, {})
+            for word, (eng_delta, fre_delta, sent) in delta["words"].items():
+                entry = client_data.setdefault(word, [WordItem(word, 0, 0), False])
+                entry[0] = entry[0] + WordItem(word, eng_delta, fre_delta)
+                entry[1] = entry[1] or sent
 
     def _record_batch_delta(self, client_id, word, eng_inc, fre_inc, sent):
         client_delta = self._pending_deltas.setdefault(client_id, {})

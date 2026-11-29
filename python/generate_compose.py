@@ -171,8 +171,20 @@ def generate_article_splitters(count):
     return "\n\n".join(blocks)
 
 
-def generate_year_filters(count, prev_replicas):
-    deps = "\n".join(f"    - article_splitter_{j}" for j in range(prev_replicas))
+def _depends_on_block(started, healthy=()):
+    """depends_on en formato mapa: healthy -> service_healthy, started -> service_started."""
+    lines = [f"      {name}:\n        condition: service_healthy" for name in healthy]
+    lines += [f"      {name}:\n        condition: service_started" for name in started]
+    return "\n".join(lines)
+
+
+def generate_year_filters(count, prev_replicas, language_filter_replicas, language_filter_needed=True):
+    # El consumidor (language_filter) tiene que arrancar ANTES: un exchange direct descarta
+    # lo que se publica si todavia no hay una cola enlazada a la routing key.
+    started = [f"article_splitter_{j}" for j in range(prev_replicas)]
+    if language_filter_needed:
+        started += [f"language_filter_{j}" for j in range(language_filter_replicas)]
+    deps = _depends_on_block(started)
     blocks = []
     for i in range(count):
         blocks.append(f"""  year_filter_{i}:
@@ -186,7 +198,9 @@ def generate_year_filters(count, prev_replicas):
     - BATCH_SIZE=100
     - REPLICA_ID={i}
     - INPUT_QUEUE_NAME=year_filter_queue
-    - Q1_OUTPUT_QUEUE_NAME=article_language_queue
+    - Q1_OUTPUT_EXCHANGE_NAME=article_language_exchange
+    - Q1_OUTPUT_ROUTING_KEY_PREFIX=article_language
+    - Q1_NEXT_STAGE_REPLICAS={language_filter_replicas}
     - Q2_OUTPUT_QUEUE_NAME=article_sections_queue
     - CONTROL_EXCHANGE_NAME=year_filter_control
     - CONTROL_ROUTING_KEY=
@@ -197,7 +211,7 @@ def generate_year_filters(count, prev_replicas):
 
 
 def generate_language_filters(count, prev_replicas):
-    deps = "\n".join(f"    - year_filter_{j}" for j in range(prev_replicas))
+    deps = _depends_on_block([], healthy=["rabbitmq"])
     blocks = []
     for i in range(count):
         blocks.append(f"""  language_filter_{i}:
@@ -210,7 +224,8 @@ def generate_language_filters(count, prev_replicas):
     environment:
     - BATCH_SIZE=100
     - REPLICA_ID={i}
-    - INPUT_QUEUE_NAME=article_language_queue
+    - INPUT_EXCHANGE_NAME=article_language_exchange
+    - INPUT_ROUTING_KEY_PREFIX=article_language
     - Q1_OUTPUT_QUEUE_NAME=results_queue
     - CONTROL_EXCHANGE_NAME=language_filter_control
     - CONTROL_ROUTING_KEY=
@@ -220,8 +235,12 @@ def generate_language_filters(count, prev_replicas):
     return "\n\n".join(blocks)
 
 
-def generate_biography_filters(count, prev_replicas):
-    deps = "\n".join(f"    - year_filter_{j}" for j in range(prev_replicas))
+def generate_biography_filters(count, prev_replicas, image_downloader_replicas, image_downloader_needed=True):
+    # Igual que year_filter: image_downloader (consumidor del exchange) arranca antes
+    started = [f"year_filter_{j}" for j in range(prev_replicas)]
+    if image_downloader_needed:
+        started += [f"image_downloader_{j}" for j in range(image_downloader_replicas)]
+    deps = _depends_on_block(started)
     blocks = []
     for i in range(count):
         blocks.append(f"""  biography_filter_{i}:
@@ -235,7 +254,9 @@ def generate_biography_filters(count, prev_replicas):
     - BATCH_SIZE=100
     - REPLICA_ID={i}
     - INPUT_QUEUE_NAME=article_sections_queue
-    - Q2_OUTPUT_QUEUE_NAME=image_queue
+    - Q2_OUTPUT_EXCHANGE_NAME=image_exchange
+    - Q2_OUTPUT_ROUTING_KEY_PREFIX=image
+    - Q2_NEXT_STAGE_REPLICAS={image_downloader_replicas}
     - CONTROL_EXCHANGE_NAME=biography_filter_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=rabbitmq
@@ -245,7 +266,7 @@ def generate_biography_filters(count, prev_replicas):
 
 
 def generate_image_downloaders(count, prev_replicas):
-    deps = "\n".join(f"    - biography_filter_{j}" for j in range(prev_replicas))
+    deps = _depends_on_block([], healthy=["rabbitmq"])
     blocks = []
     for i in range(count):
         blocks.append(f"""  image_downloader_{i}:
@@ -258,7 +279,8 @@ def generate_image_downloaders(count, prev_replicas):
     environment:
     - BATCH_SIZE=100
     - REPLICA_ID={i}
-    - INPUT_QUEUE_NAME=image_queue
+    - INPUT_EXCHANGE_NAME=image_exchange
+    - INPUT_ROUTING_KEY_PREFIX=image
     - Q2_OUTPUT_QUEUE_NAME=results_queue
     - CONTROL_EXCHANGE_NAME=image_downloader_control
     - CONTROL_ROUTING_KEY=
@@ -405,7 +427,9 @@ def generate_join_top_20(count, prev_replicas):
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=rabbitmq
     - PREVIOUS_STAGE_REPLICAS={prev_replicas}
-    - PYTHONUNBUFFERED=1""")
+    - PYTHONUNBUFFERED=1
+    volumes:
+      - ./state:/data/state""")
     return "\n\n".join(blocks)
 
 
@@ -436,7 +460,9 @@ def generate_sums(count, prev_replicas, sum_join_amount):
     - SUM_JOIN_EXCHANGE=sum_join
     - SUM_JOIN_AMOUNT={sum_join_amount}
     - BATCH_SIZE=100
-    - PYTHONUNBUFFERED=1""")
+    - PYTHONUNBUFFERED=1
+    volumes:
+        - ./state:/data/state""")
     return "\n\n".join(blocks)
 
 
@@ -465,7 +491,9 @@ def generate_sum_joins(count, prev_replicas, avg_filter_amount):
     - AVERAGE_EXCHANGE=average
     - AVERAGE_FILTER_AMOUNT={avg_filter_amount}
     - BATCH_SIZE=10
-    - PYTHONUNBUFFERED=1""")
+    - PYTHONUNBUFFERED=1
+    volumes:
+      - ./state:/data/state""")
     return "\n\n".join(blocks)
 
 
@@ -572,13 +600,13 @@ def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count
         services.append(generate_article_splitters(replicas["ARTICLE_SPLITTER"]))
 
     if "YEAR_FILTER" in needed_nodes:
-        services.append(generate_year_filters(replicas["YEAR_FILTER"], replicas["ARTICLE_SPLITTER"]))
+        services.append(generate_year_filters(replicas["YEAR_FILTER"], replicas["ARTICLE_SPLITTER"], replicas.get("LANGUAGE_FILTER", 1), "LANGUAGE_FILTER" in needed_nodes))
 
     if "LANGUAGE_FILTER" in needed_nodes:
         services.append(generate_language_filters(replicas["LANGUAGE_FILTER"], replicas["YEAR_FILTER"]))
 
     if "BIOGRAPHY_FILTER" in needed_nodes:
-        services.append(generate_biography_filters(replicas["BIOGRAPHY_FILTER"], replicas["YEAR_FILTER"]))
+        services.append(generate_biography_filters(replicas["BIOGRAPHY_FILTER"], replicas["YEAR_FILTER"], replicas.get("IMAGE_DOWNLOADER", 1), "IMAGE_DOWNLOADER" in needed_nodes))
 
     if "IMAGE_DOWNLOADER" in needed_nodes:
         services.append(generate_image_downloaders(replicas["IMAGE_DOWNLOADER"], replicas["BIOGRAPHY_FILTER"]))

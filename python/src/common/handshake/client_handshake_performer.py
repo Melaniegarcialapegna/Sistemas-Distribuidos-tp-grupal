@@ -11,7 +11,6 @@ class ClientHandshakePerformer:
 
     def reconnect_handshake(self, client_id: int) -> int:
         """ Envia el client_id al gateway para avisar que se está reconectando """
-        self.send_hello()
         self.send_client_id(client_id)
         self.recv_ack()
 

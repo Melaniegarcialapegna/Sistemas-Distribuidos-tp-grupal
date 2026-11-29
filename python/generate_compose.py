@@ -337,7 +337,10 @@ def generate_word_counters(count, prev_replicas, next_replicas):
     - RABBITMQ_HOST=rabbitmq
     - PREVIOUS_STAGE_REPLICAS={prev_replicas}
     - NEXT_STAGE_REPLICAS={next_replicas}
-    - PYTHONUNBUFFERED=1""")
+    - PYTHONUNBUFFERED=1
+    - PYTHONUNBUFFERED=1
+    volumes:
+    - ./state:/data/state""")
     return "\n\n".join(blocks)
 
 
@@ -362,7 +365,9 @@ def generate_join_top_20(count, prev_replicas):
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=rabbitmq
     - PREVIOUS_STAGE_REPLICAS={prev_replicas}
-    - PYTHONUNBUFFERED=1""")
+    - PYTHONUNBUFFERED=1
+    volumes:
+      - ./state:/data/state""")
     return "\n\n".join(blocks)
 
 
@@ -393,7 +398,9 @@ def generate_sums(count, prev_replicas, sum_join_amount):
     - SUM_JOIN_EXCHANGE=sum_join
     - SUM_JOIN_AMOUNT={sum_join_amount}
     - BATCH_SIZE=100
-    - PYTHONUNBUFFERED=1""")
+    - PYTHONUNBUFFERED=1
+    volumes:
+        - ./state:/data/state""")
     return "\n\n".join(blocks)
 
 
@@ -422,7 +429,9 @@ def generate_sum_joins(count, prev_replicas, avg_filter_amount):
     - AVERAGE_EXCHANGE=average
     - AVERAGE_FILTER_AMOUNT={avg_filter_amount}
     - BATCH_SIZE=10
-    - PYTHONUNBUFFERED=1""")
+    - PYTHONUNBUFFERED=1
+    volumes:
+      - ./state:/data/state""")
     return "\n\n".join(blocks)
 
 

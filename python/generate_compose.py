@@ -4,14 +4,15 @@ import os
 import sys
 
 QUERY_NODES = {
-    1: {"YEAR_FILTER", "LANGUAGE_FILTER"},
-    2: {"YEAR_FILTER", "BIOGRAPHY_FILTER", "IMAGE_DOWNLOADER"},
-    3: {"TOKENIZER", "UNIQUE_WORDS_FILTER", "HASHER", "WORD_COUNTER"},
-    4: {"TOKENIZER", "UNIQUE_WORDS_FILTER", "HASHER", "WORD_COUNTER", "JOIN_TOP_20"},
-    5: {"TOKENIZER", "SUM", "SUM_JOIN", "AVERAGE_FILTER"},
+    1: {"ARTICLE_SPLITTER", "YEAR_FILTER", "LANGUAGE_FILTER"},
+    2: {"ARTICLE_SPLITTER", "YEAR_FILTER", "BIOGRAPHY_FILTER", "IMAGE_DOWNLOADER"},
+    3: {"ARTICLE_SPLITTER", "TOKENIZER", "UNIQUE_WORDS_FILTER", "HASHER", "WORD_COUNTER"},
+    4: {"ARTICLE_SPLITTER", "TOKENIZER", "UNIQUE_WORDS_FILTER", "HASHER", "WORD_COUNTER", "JOIN_TOP_20"},
+    5: {"ARTICLE_SPLITTER", "TOKENIZER", "SUM", "SUM_JOIN", "AVERAGE_FILTER"},
 }
 
 NODE_DISPLAY_NAMES = {
+    "ARTICLE_SPLITTER": "Article Splitter",
     "YEAR_FILTER": "Year Filter",
     "LANGUAGE_FILTER": "Language Filter",
     "BIOGRAPHY_FILTER": "Biography Filter",
@@ -27,6 +28,7 @@ NODE_DISPLAY_NAMES = {
 }
 
 NODE_ORDER = [
+    "ARTICLE_SPLITTER",
     "YEAR_FILTER",
     "LANGUAGE_FILTER",
     "BIOGRAPHY_FILTER",
@@ -70,8 +72,7 @@ def generate_gateway(wanted_queries, replicas):
         "    - SERVER_HOST=gateway",
         "    - SERVER_PORT=5678",
         "    - RESULTS_QUEUE=results_queue",
-        "    - TOKENIZER_QUEUE=tokenizer_queue",
-        "    - YEAR_FILTER_QUEUE=year_filter_queue",
+        "    - RAW_ARTICLES_QUEUE=raw_articles_queue",
         f"    - QUERIES={queries_str}",
     ]
     if 1 in wanted_queries:
@@ -141,7 +142,33 @@ def generate_client(wanted_queries, client_depends_on, row_batch_size=1000, coun
     return generate_clients(count, wanted_queries, client_depends_on, row_batch_size=row_batch_size, input_files=inputs)
 
 
-def generate_year_filters(count):
+def generate_article_splitters(count):
+    blocks = []
+    for i in range(count):
+        blocks.append(f"""  article_splitter_{i}:
+    build:
+      context: ./src/
+      dockerfile: article_splitter/Dockerfile
+    container_name: article_splitter_{i}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    environment:
+    - BATCH_SIZE=100
+    - REPLICA_ID={i}
+    - INPUT_QUEUE_NAME=raw_articles_queue
+    - YEAR_OUTPUT_QUEUE_NAME=year_filter_queue
+    - TOKENIZER_OUTPUT_QUEUE_NAME=tokenizer_queue
+    - CONTROL_EXCHANGE_NAME=article_splitter_control
+    - CONTROL_ROUTING_KEY=
+    - RABBITMQ_HOST=rabbitmq
+    - PREVIOUS_STAGE_REPLICAS=1
+    - PYTHONUNBUFFERED=1""")
+    return "\n\n".join(blocks)
+
+
+def generate_year_filters(count, prev_replicas):
+    deps = "\n".join(f"    - article_splitter_{j}" for j in range(prev_replicas))
     blocks = []
     for i in range(count):
         blocks.append(f"""  year_filter_{i}:
@@ -150,7 +177,7 @@ def generate_year_filters(count):
       dockerfile: year_filter/Dockerfile
     container_name: year_filter_{i}
     depends_on:
-    - gateway
+{deps}
     environment:
     - BATCH_SIZE=100
     - REPLICA_ID={i}
@@ -160,7 +187,7 @@ def generate_year_filters(count):
     - CONTROL_EXCHANGE_NAME=year_filter_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=rabbitmq
-    - PREVIOUS_STAGE_REPLICAS=1
+    - PREVIOUS_STAGE_REPLICAS={prev_replicas}
     - PYTHONUNBUFFERED=1""")
     return "\n\n".join(blocks)
 
@@ -237,7 +264,10 @@ def generate_image_downloaders(count, prev_replicas):
     return "\n\n".join(blocks)
 
 
-def generate_tokenizers(count):
+def generate_tokenizers(count, prev_replicas):
+    splitter_deps = "\n".join(
+        f"      article_splitter_{j}:\n        condition: service_started" for j in range(prev_replicas)
+    )
     blocks = []
     for i in range(count):
         blocks.append(f"""  tokenizer_{i}:
@@ -248,6 +278,7 @@ def generate_tokenizers(count):
     depends_on:
       rabbitmq:
         condition: service_healthy
+{splitter_deps}
     environment:
     - BATCH_SIZE=100
     - REPLICA_ID={i}
@@ -258,7 +289,7 @@ def generate_tokenizers(count):
     - CONTROL_EXCHANGE_NAME=tokenizer_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=rabbitmq
-    - PREVIOUS_STAGE_REPLICAS=1
+    - PREVIOUS_STAGE_REPLICAS={prev_replicas}
     - PYTHONUNBUFFERED=1""")
     return "\n\n".join(blocks)
 
@@ -462,27 +493,81 @@ def generate_average_filters(count, tokenizer_replicas, sum_join_amount):
     return "\n\n".join(blocks)
 
 
-def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count=1, input_files=None, input_file=None):
+def generate_watchdogs(count, watchlist):
+    if count <= 0:
+        return ""
+    watchlist_str = ",".join(watchlist)
+    blocks = []
+    for i in range(count):
+        blocks.append(f"""  watchdog_{i}:
+    build:
+      context: ./src/
+      dockerfile: watchdog/Dockerfile
+    container_name: watchdog_{i}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    volumes:
+    - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+    - RABBITMQ_HOST=rabbitmq
+    - REPLICA_ID={i}
+    - TOTAL_WATCHDOGS={count}
+    - HEARTBEAT_INTERVAL=1.0
+    - HEARTBEAT_TIMEOUT=5.0
+    - INITIAL_GRACE_PERIOD=10.0
+    - REVIVE_GRACE_PERIOD=10.0
+    - ELECTION_TIMEOUT=2.0
+    - HEARTBEAT_EXCHANGE_NAME=heartbeat_exchange
+    - WATCHDOG_EXCHANGE_NAME=watchdog_exchange
+    - WATCHLIST={watchlist_str}
+    - PYTHONUNBUFFERED=1""")
+    return "\n\n".join(blocks)
+
+
+def inject_worker_heartbeat_env(service_block, interval=1.0, exchange="heartbeat_exchange"):
+    lines = service_block.splitlines()
+    result = []
+    current_container = None
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("container_name:"):
+            current_container = stripped.split(":", 1)[1].strip()
+        result.append(line)
+        if stripped == "environment:" and current_container:
+            result.append(f"    - SERVICE_NAME={current_container}")
+            result.append(f"    - HEARTBEAT_EXCHANGE_NAME={exchange}")
+            result.append(f"    - HEARTBEAT_INTERVAL={interval}")
+    return "\n".join(result)
+
+
+def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count=1, input_files=None, input_file=None, watchdog_count=3):
     inputs = input_files if input_files is not None else (input_file or "/datasets")
     needed_nodes = set()
     for q in wanted_queries:
         needed_nodes.update(QUERY_NODES[q])
 
     client_depends = ["gateway"]
+    worker_containers = []
     for node in NODE_ORDER:
         if node in needed_nodes:
             count = replicas.get(node, 1)
             service_prefix = node.lower()
             for i in range(count):
-                client_depends.append(f"{service_prefix}_{i}")
+                container_name = f"{service_prefix}_{i}"
+                client_depends.append(container_name)
+                worker_containers.append(container_name)
 
     services = []
     services.append(generate_clients(client_count, wanted_queries, client_depends, row_batch_size=row_batch_size, input_files=inputs))
     services.append(generate_gateway(wanted_queries, replicas))
     services.append(generate_rabbitmq())
 
+    if "ARTICLE_SPLITTER" in needed_nodes:
+        services.append(generate_article_splitters(replicas["ARTICLE_SPLITTER"]))
+
     if "YEAR_FILTER" in needed_nodes:
-        services.append(generate_year_filters(replicas["YEAR_FILTER"]))
+        services.append(generate_year_filters(replicas["YEAR_FILTER"], replicas["ARTICLE_SPLITTER"]))
 
     if "LANGUAGE_FILTER" in needed_nodes:
         services.append(generate_language_filters(replicas["LANGUAGE_FILTER"], replicas["YEAR_FILTER"]))
@@ -494,7 +579,7 @@ def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count
         services.append(generate_image_downloaders(replicas["IMAGE_DOWNLOADER"], replicas["BIOGRAPHY_FILTER"]))
 
     if "TOKENIZER" in needed_nodes:
-        services.append(generate_tokenizers(replicas["TOKENIZER"]))
+        services.append(generate_tokenizers(replicas["TOKENIZER"], replicas["ARTICLE_SPLITTER"]))
 
     if "UNIQUE_WORDS_FILTER" in needed_nodes:
         services.append(generate_unique_words_filters(replicas["UNIQUE_WORDS_FILTER"], replicas["TOKENIZER"]))
@@ -517,6 +602,13 @@ def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count
 
     if "AVERAGE_FILTER" in needed_nodes:
         services.append(generate_average_filters(replicas["AVERAGE_FILTER"], replicas["TOKENIZER"], replicas["SUM_JOIN"]))
+
+    # Por el momento excluimos client, gateway y rabbitmq (primeros 3 bloques) del monitoreo de heartbeats
+    services[3:] = [inject_worker_heartbeat_env(s) for s in services[3:]]
+
+    watchdogs_block = generate_watchdogs(watchdog_count, worker_containers)
+    if watchdogs_block:
+        services.append(watchdogs_block)
 
     content = "services:\n" + "\n\n".join(services) + "\n"
     return content
@@ -593,6 +685,12 @@ def main():
         type=int,
         default=1,
         help="Cantidad de clientes a ejecutar (default: 1)"
+    )
+    parser.add_argument(
+        "-w", "--watchdogs",
+        type=int,
+        default=3,
+        help="Cantidad de réplicas de Watchdog a ejecutar (default: 3)"
     )
     parser.add_argument(
         "-i", "--inputs", "--input-file",
@@ -701,13 +799,36 @@ def main():
     if len(input_files) < client_count:
         input_files.extend([input_files[-1]] * (client_count - len(input_files)))
 
+    # Determinar cantidad de watchdogs
+    if "WATCHDOG" in cli_replicas:
+        watchdog_count = cli_replicas["WATCHDOG"]
+    elif args.watchdogs != 3:
+        watchdog_count = args.watchdogs
+    elif is_interactive:
+        while True:
+            val = input("¿Cuántos watchdogs desea ejecutar? [3]: ").strip()
+            if not val:
+                watchdog_count = 3
+                break
+            try:
+                n = int(val)
+                if n >= 0:
+                    watchdog_count = n
+                    break
+                print("Por favor, ingrese un número mayor o igual a 0.")
+            except ValueError:
+                print("Por favor, ingrese un número entero válido.")
+    else:
+        watchdog_count = args.watchdogs
+
     # Generar contenido
     compose_content = generate_compose(
         wanted_queries,
         replicas,
         row_batch_size=args.batch_size,
         client_count=client_count,
-        input_files=input_files
+        input_files=input_files,
+        watchdog_count=watchdog_count,
     )
 
     # Determinar ruta destino
@@ -725,6 +846,7 @@ def main():
     for i in range(client_count):
         print(f"    - client_{i}: {input_files[i]}")
     print(f"  Queries: {', '.join(f'Q{q}' for q in wanted_queries)}")
+    print(f"  Watchdogs: {watchdog_count}")
     print("  Nodos y réplicas:")
     for node in NODE_ORDER:
         if node in needed_nodes:

@@ -1,7 +1,8 @@
-import os
 import logging
+import os
 from common.base_worker import StatefulWorker
 from common.eof_coordinator.exchange_eof_coordinator import ExchangeEofCoordinator
+from common.utils import get_env, get_worker_info
 
 HOST = os.environ.get("RABBITMQ_HOST")
 BATCH_SIZE = int(os.environ.get("BATCH_SIZE", 10))
@@ -106,15 +107,19 @@ class SumJoinWorker(StatefulWorker):
 
 def main():
     logging.basicConfig(level=logging.INFO)
+    info = get_worker_info()
+    sum_join_exchange = get_env("SUM_JOIN_EXCHANGE")
+    average_exchange = get_env("AVERAGE_EXCHANGE")
+    average_filter_amount = get_env("AVERAGE_FILTER_AMOUNT", int, default=1)
 
     worker = SumJoinWorker(
         BATCH_SIZE, HOST, SUM_JOIN_EXCHANGE, AVERAGE_EXCHANGE,
         AVERAGE_FILTER_AMOUNT, REPLICA_ID, PREVIOUS_STAGE_REPLICAS, 
         STATE_DIR, SNAPSHOT_EVERY,
     )
-    logging.info(f"SumJoin replica {REPLICA_ID} started: "
-                 f"listening {SUM_JOIN_EXCHANGE}/{SUM_JOIN_KEY_PREFIX}_{REPLICA_ID}, "
-                 f"broadcasting to {AVERAGE_FILTER_AMOUNT} Average filters via {AVERAGE_EXCHANGE}")
+    logging.info(f"SumJoin replica {info.service.replica_id} started: "
+                 f"listening {sum_join_exchange}/{SUM_JOIN_KEY_PREFIX}_{info.service.replica_id}, "
+                 f"broadcasting to {average_filter_amount} Average filters via {average_exchange}")
     worker.start()
     return 0
 

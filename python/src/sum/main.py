@@ -1,9 +1,8 @@
-import os
 import logging
+import os
 from common.base_worker import StatefulWorker
 from common.eof_coordinator.queue_eof_coordinator import QueueEofCoordinator
-from common.utils import fnv1a_32
-
+from common.utils import fnv1a_32, get_env, get_worker_info
 
 HOST = os.environ.get("RABBITMQ_HOST")
 INPUT_QUEUE_NAME = os.environ.get("INPUT_QUEUE_NAME")
@@ -110,6 +109,9 @@ class SumWorker(StatefulWorker):
 
 def main():
     logging.basicConfig(level=logging.INFO)
+    info = get_worker_info(require_input_queue=True)
+    sum_join_exchange = get_env("SUM_JOIN_EXCHANGE")
+    sum_join_amount = get_env("SUM_JOIN_AMOUNT", int, default=1)
 
     sum_worker = SumWorker(
         BATCH_SIZE, HOST, INPUT_QUEUE_NAME, CONTROL_EXCHANGE_NAME,
@@ -117,8 +119,8 @@ def main():
         REPLICA_ID, PREVIOUS_STAGE_REPLICAS, STATE_DIR, SNAPSHOT_EVERY,
     )
 
-    logging.info(f"Sum replica {REPLICA_ID} started: input={INPUT_QUEUE_NAME} "
-                 f"output={SUM_JOIN_EXCHANGE} x{SUM_JOIN_AMOUNT} previous_replicas={PREVIOUS_STAGE_REPLICAS}")
+    logging.info(f"Sum replica {info.service.replica_id} started: input={info.input_queue_name} "
+                 f"output={sum_join_exchange} x{sum_join_amount} previous_replicas={info.control.previous_stage_replicas}")
     
     sum_worker.start()
     return 0

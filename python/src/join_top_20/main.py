@@ -3,6 +3,7 @@ import os
 from common.base_worker import StatefulWorker
 from common.eof_coordinator.exchange_eof_coordinator import ExchangeEofCoordinator
 from common.message_protocol.external import Query
+from common.utils import get_env, get_worker_info
 from common.word_item import WordItem
 
 HOST = os.environ.get("RABBITMQ_HOST")
@@ -113,6 +114,7 @@ class JoinTop20Worker(StatefulWorker):
 
 def main():
     logging.basicConfig(level=logging.INFO)
+    info = get_worker_info()
 
     join_top_20_worker = JoinTop20Worker(
         BATCH_SIZE, HOST, INPUT_EXCHANGE_NAME, INPUT_EXCHANGE_PREFIX,

@@ -132,7 +132,8 @@ def _recv_query_done(socket):
     return query_id
 
 def _recv_client_id(socket):
-    pass # implementación pendiente, ya que el cliente no debería recibir este mensaje.
+    client_id = external_serializer.deserialize_uint32(_recv_sized(socket, external_serializer.UINT32_SIZE))
+    return client_id
 
 def _send_query_result_batch(socket, query_id, rows):
     parts = [

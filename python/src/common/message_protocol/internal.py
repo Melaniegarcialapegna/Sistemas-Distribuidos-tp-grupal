@@ -26,11 +26,24 @@ class TLVSerializer:
         """
         return message.visit(TLVSerializer())
 
+    def _serialize_client_message(self, type_name, message):
+        return (
+            MESSAGE_TYPE_REPRESENTATIONS[type_name].to_bytes(1, "big")
+            + message.from_client_id.to_bytes(4, "big")
+            + self.serialize(message.payload)
+        )
+
+    def _serialize_system_message(self, type_name, message):
+        return (
+            MESSAGE_TYPE_REPRESENTATIONS[type_name].to_bytes(1, "big")
+            + self.serialize(message.payload)
+        )
+
     def visit_eof(self, eof_message):
-        return MESSAGE_TYPE_REPRESENTATIONS['EOF'].to_bytes(1, "big") + eof_message.from_client_id.to_bytes(4, "big") + self.serialize(eof_message.payload)
+        return self._serialize_client_message('EOF', eof_message)
 
     def visit_data(self, data_message):
-        return MESSAGE_TYPE_REPRESENTATIONS['DATA'].to_bytes(1, "big") + data_message.from_client_id.to_bytes(4, "big") + self.serialize(data_message.payload)
+        return self._serialize_client_message('DATA', data_message)
 
     def visit_batch(self, batch_message):
         return (
@@ -41,13 +54,13 @@ class TLVSerializer:
         )
 
     def visit_control(self, control_message):
-        return MESSAGE_TYPE_REPRESENTATIONS['CONTROL'].to_bytes(1, "big") + control_message.from_client_id.to_bytes(4, "big") + self.serialize(control_message.payload) 
+        return self._serialize_client_message('CONTROL', control_message)
 
     def visit_heartbeat(self, heartbeat_message):
-        return MESSAGE_TYPE_REPRESENTATIONS['HEARTBEAT'].to_bytes(1, "big") + heartbeat_message.from_client_id.to_bytes(4, "big") + self.serialize(heartbeat_message.payload)
+        return self._serialize_system_message('HEARTBEAT', heartbeat_message)
 
     def visit_bully(self, bully_message):
-        return MESSAGE_TYPE_REPRESENTATIONS['BULLY'].to_bytes(1, "big") + bully_message.from_client_id.to_bytes(4, "big") + self.serialize(bully_message.payload) 
+        return self._serialize_system_message('BULLY', bully_message) 
 
     @staticmethod
     def serialize(payload):
@@ -79,6 +92,24 @@ class TLVDeserializer:
         self.tlv_deserializer = tlv.TLVDeserializer()
 
     @staticmethod
+    def _deserialize_client_message(msg_cls, data):
+        client_id = int.from_bytes(data[1:5], 'big')
+        payload = TLVDeserializer.deserialize(data[5:])
+        return msg_cls(payload, client_id)
+
+    @staticmethod
+    def _deserialize_batch_message(msg_cls, data):
+        client_id = int.from_bytes(data[1:5], 'big')
+        batch_id = int.from_bytes(data[5:21], 'big')
+        payload = TLVDeserializer.deserialize_batch(data[21:])
+        return msg_cls(payload, client_id, batch_id)
+
+    @staticmethod
+    def _deserialize_system_message(msg_cls, data):
+        payload = TLVDeserializer.deserialize(data[1:])
+        return msg_cls(payload)
+
+    @staticmethod
     def deserialize_message(data):
         """
         Deserializa un mensaje en formato TLV.
@@ -87,33 +118,15 @@ class TLVDeserializer:
         :return: Una instancia de MessageType correspondiente al tipo de mensaje deserializado.
         """
         type_byte = data[0]
-        client_id = int.from_bytes(data[1:5], 'big')  # Extract the client ID from the next 4 bytes
-        if type_byte == MESSAGE_TYPE_REPRESENTATIONS['EOF']:
-            payload = TLVDeserializer.deserialize(data[5:])  # Deserialize the payload
-            return EOFMessageType(payload, client_id)
-        elif type_byte == MESSAGE_TYPE_REPRESENTATIONS['DATA']:
-            payload = TLVDeserializer.deserialize(data[5:])  # Deserialize the payload
-            return DataMessageType(payload, client_id)
-        elif type_byte == MESSAGE_TYPE_REPRESENTATIONS['BATCH']:
-            batch_id = int.from_bytes(data[5:21], 'big')
-            payload = TLVDeserializer.deserialize_batch(data[21:])  # Deserialize the batch payload
-            return BatchMessageType(payload, client_id, batch_id)
-        elif type_byte == MESSAGE_TYPE_REPRESENTATIONS['CONTROL']:
-            payload = TLVDeserializer.deserialize(data[5:])  # Deserialize the payload
-            return ControlMessageType(payload, client_id)
-        elif type_byte == MESSAGE_TYPE_REPRESENTATIONS['HEARTBEAT']:
-            payload = TLVDeserializer.deserialize(data[5:])  # Deserialize the payload
-            return HeartbeatMessageType(payload, client_id)
-        elif type_byte == MESSAGE_TYPE_REPRESENTATIONS['BULLY']:
-            payload = TLVDeserializer.deserialize(data[5:])  # Deserialize the payload
-            return BullyMessageType(payload, client_id)
-        else:
+        entry = _DESERIALIZERS.get(type_byte)
+        if entry is None:
             raise ValueError(f"Unknown type byte: {type_byte}")
+        deserializer, msg_cls = entry
+        return deserializer(msg_cls, data)
 
     @staticmethod
     def deserialize(message):
         return tlv.deserialize_tlv(message)
-
     @staticmethod
     def deserialize_batch(batch_message):
         """
@@ -133,3 +146,13 @@ class TLVDeserializer:
             messages.append(message)
             offset += message_len
         return messages
+
+
+_DESERIALIZERS = {
+    MESSAGE_TYPE_REPRESENTATIONS['EOF']: (TLVDeserializer._deserialize_client_message, EOFMessageType),
+    MESSAGE_TYPE_REPRESENTATIONS['DATA']: (TLVDeserializer._deserialize_client_message, DataMessageType),
+    MESSAGE_TYPE_REPRESENTATIONS['BATCH']: (TLVDeserializer._deserialize_batch_message, BatchMessageType),
+    MESSAGE_TYPE_REPRESENTATIONS['CONTROL']: (TLVDeserializer._deserialize_client_message, ControlMessageType),
+    MESSAGE_TYPE_REPRESENTATIONS['HEARTBEAT']: (TLVDeserializer._deserialize_system_message, HeartbeatMessageType),
+    MESSAGE_TYPE_REPRESENTATIONS['BULLY']: (TLVDeserializer._deserialize_system_message, BullyMessageType),
+}

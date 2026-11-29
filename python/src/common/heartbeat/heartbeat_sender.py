@@ -60,10 +60,7 @@ class HeartbeatSender:
             return
 
         try:
-            message = HeartbeatMessageType(
-                payload=[self.service_name],
-                from_client_id=0,
-            )
+            message = HeartbeatMessageType(payload=[self.service_name])
             payload = TLVSerializer.serialize_message(message)
             self.middleware_handler.broadcast(self.exchange_name, payload)
         except Exception as e:

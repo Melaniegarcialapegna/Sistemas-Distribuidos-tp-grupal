@@ -11,6 +11,8 @@ class MsgType:
     ARTICLE_RECORD_BATCH = 3
     QUERY_RESULT_BATCH = 4
     QUERY_DONE = 5
+    HELLO = 6
+    CLIENT_ID = 7
 
 class Query:
     Q1 , Q2 , Q3 , Q4 , Q5 = 1 , 2 , 3 , 4 , 5
@@ -99,6 +101,15 @@ def _send_article_record_batch(socket, batch_data):
     ]
     socket.sendall(b"".join(header) + raw_payload)
 
+def _send_hello(socket):
+    socket.sendall(external_serializer.serialize_uint32(MsgType.HELLO))
+
+def _send_client_id(socket, client_id):
+    socket.sendall(
+        external_serializer.serialize_uint32(MsgType.CLIENT_ID) +
+        external_serializer.serialize_uint32(client_id)
+    )
+
 def _recv_query_result_batch(socket):
     query_id = external_serializer.deserialize_uint32(_recv_sized(socket, external_serializer.UINT32_SIZE))
 
@@ -119,6 +130,9 @@ def _recv_query_result_batch(socket):
 def _recv_query_done(socket):
     query_id = external_serializer.deserialize_uint32(_recv_sized(socket, external_serializer.UINT32_SIZE))
     return query_id
+
+def _recv_client_id(socket):
+    pass # implementación pendiente, ya que el cliente no debería recibir este mensaje.
 
 def _send_query_result_batch(socket, query_id, rows):
     parts = [
@@ -155,6 +169,8 @@ RECV_MSG_HANDLERS = {
     MsgType.ARTICLE_RECORD_BATCH: _recv_article_record_batch,
     MsgType.QUERY_RESULT_BATCH: _recv_query_result_batch,
     MsgType.QUERY_DONE: _recv_query_done,
+    MsgType.HELLO: _recv_empty,
+    MsgType.CLIENT_ID: _recv_client_id
 }
 
 SEND_MSG_HANDLERS = {
@@ -163,6 +179,8 @@ SEND_MSG_HANDLERS = {
     MsgType.ARTICLE_RECORD_BATCH: _send_article_record_batch,
     MsgType.QUERY_RESULT_BATCH: _send_query_result_batch,
     MsgType.QUERY_DONE: _send_query_done,
+    MsgType.HELLO: _send_hello,
+    MsgType.CLIENT_ID: _send_client_id
 }
 
 RAW_RECV_MSG_HANDLERS = {**RECV_MSG_HANDLERS,

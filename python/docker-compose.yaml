@@ -118,13 +118,19 @@ services:
       dockerfile: year_filter/Dockerfile
     container_name: year_filter_0
     depends_on:
-    - article_splitter_0
-    - article_splitter_1
+      article_splitter_0:
+        condition: service_started
+      article_splitter_1:
+        condition: service_started
+      language_filter_0:
+        condition: service_started
     environment:
     - BATCH_SIZE=100
     - REPLICA_ID=0
     - INPUT_QUEUE_NAME=year_filter_queue
-    - Q1_OUTPUT_QUEUE_NAME=article_language_queue
+    - Q1_OUTPUT_EXCHANGE_NAME=article_language_exchange
+    - Q1_OUTPUT_ROUTING_KEY_PREFIX=article_language
+    - Q1_NEXT_STAGE_REPLICAS=1
     - Q2_OUTPUT_QUEUE_NAME=article_sections_queue
     - CONTROL_EXCHANGE_NAME=year_filter_control
     - CONTROL_ROUTING_KEY=
@@ -138,11 +144,13 @@ services:
       dockerfile: language_filter/Dockerfile
     container_name: language_filter_0
     depends_on:
-    - year_filter_0
+      rabbitmq:
+        condition: service_healthy
     environment:
     - BATCH_SIZE=100
     - REPLICA_ID=0
-    - INPUT_QUEUE_NAME=article_language_queue
+    - INPUT_EXCHANGE_NAME=article_language_exchange
+    - INPUT_ROUTING_KEY_PREFIX=article_language
     - Q1_OUTPUT_QUEUE_NAME=results_queue
     - CONTROL_EXCHANGE_NAME=language_filter_control
     - CONTROL_ROUTING_KEY=
@@ -156,12 +164,17 @@ services:
       dockerfile: biography_filter/Dockerfile
     container_name: biography_filter_0
     depends_on:
-    - year_filter_0
+      year_filter_0:
+        condition: service_started
+      image_downloader_0:
+        condition: service_started
     environment:
     - BATCH_SIZE=100
     - REPLICA_ID=0
     - INPUT_QUEUE_NAME=article_sections_queue
-    - Q2_OUTPUT_QUEUE_NAME=image_queue
+    - Q2_OUTPUT_EXCHANGE_NAME=image_exchange
+    - Q2_OUTPUT_ROUTING_KEY_PREFIX=image
+    - Q2_NEXT_STAGE_REPLICAS=1
     - CONTROL_EXCHANGE_NAME=biography_filter_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=rabbitmq
@@ -174,11 +187,13 @@ services:
       dockerfile: image_downloader/Dockerfile
     container_name: image_downloader_0
     depends_on:
-    - biography_filter_0
+      rabbitmq:
+        condition: service_healthy
     environment:
     - BATCH_SIZE=100
     - REPLICA_ID=0
-    - INPUT_QUEUE_NAME=image_queue
+    - INPUT_EXCHANGE_NAME=image_exchange
+    - INPUT_ROUTING_KEY_PREFIX=image
     - Q2_OUTPUT_QUEUE_NAME=results_queue
     - CONTROL_EXCHANGE_NAME=image_downloader_control
     - CONTROL_ROUTING_KEY=

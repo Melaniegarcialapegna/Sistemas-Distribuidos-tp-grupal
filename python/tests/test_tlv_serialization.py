@@ -183,8 +183,7 @@ class TestInternalMessages(unittest.TestCase):
 
     def test_serialize_deserialize_heartbeat_message(self):
         heartbeat_payload = ["worker_0"]
-        client_id = 0
-        heartbeat_message = HeartbeatMessageType(heartbeat_payload, client_id)
+        heartbeat_message = HeartbeatMessageType(heartbeat_payload)
 
         serialized = TLVSerializer.serialize_message(heartbeat_message)
         deserialized = TLVDeserializer.deserialize_message(serialized)
@@ -192,12 +191,11 @@ class TestInternalMessages(unittest.TestCase):
         self.assertIsInstance(deserialized, HeartbeatMessageType)
         self.assertEqual(deserialized.payload, heartbeat_payload)
         self.assertEqual(deserialized.service_name, "worker_0")
-        self.assertEqual(deserialized.from_client_id, client_id)
+        self.assertIsNone(deserialized.from_client_id)
 
     def test_serialize_deserialize_bully_message(self):
         bully_payload = ["ELECTION", 1]
-        client_id = 0
-        bully_message = BullyMessageType(bully_payload, client_id)
+        bully_message = BullyMessageType(bully_payload)
 
         serialized = TLVSerializer.serialize_message(bully_message)
         deserialized = TLVDeserializer.deserialize_message(serialized)
@@ -206,7 +204,7 @@ class TestInternalMessages(unittest.TestCase):
         self.assertEqual(deserialized.payload, bully_payload)
         self.assertEqual(deserialized.action, "ELECTION")
         self.assertEqual(deserialized.sender_id, 1)
-        self.assertEqual(deserialized.from_client_id, client_id)
+        self.assertIsNone(deserialized.from_client_id)
 
     def test_deserialize_invalid_message_type(self):
         invalid_type_byte = b'\x99' + (1).to_bytes(4, 'big') + serialize_tlv([42])

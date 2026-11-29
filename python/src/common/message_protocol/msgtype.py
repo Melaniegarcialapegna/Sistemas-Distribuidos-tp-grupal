@@ -10,12 +10,12 @@ class MessageType(ABC):
     Clase que representa los tipos de mensajes utilizados en el protocolo de comunicación.
     """
 
-    def __init__(self, payload, from_client_id):
+    def __init__(self, payload, from_client_id=None):
         """
         Inicializa una instancia de MessageType.
 
         :param payload: Lista de elementos que representan la carga útil del mensaje.
-        :param from_client_id: Identificador del cliente al que pertenece el mensaje.
+        :param from_client_id: Identificador del cliente al que pertenece el mensaje (si aplica).
         """
         self.payload = payload
         self.from_client_id = from_client_id
@@ -70,8 +70,8 @@ class HeartbeatMessageType(MessageType):
     Clase que representa un mensaje de latido (heartbeat).
     """
 
-    def __init__(self, payload, from_client_id=0):
-        super().__init__(payload, from_client_id)
+    def __init__(self, payload):
+        super().__init__(payload)
 
     @property
     def service_name(self):
@@ -87,8 +87,8 @@ class BullyMessageType(MessageType):
     donde action puede ser 'ELECTION', 'OK', 'COORDINATOR'.
     """
 
-    def __init__(self, payload, from_client_id=0):
-        super().__init__(payload, from_client_id)
+    def __init__(self, payload):
+        super().__init__(payload)
 
     @property
     def action(self):

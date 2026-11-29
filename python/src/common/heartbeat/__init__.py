@@ -1,3 +1,3 @@
-from .heartbeat_sender import HeartbeatSender
+from .heartbeat_sender import BaseHeartbeatSender, HeartbeatSender, ManualHeartbeatSender
 
-__all__ = ["HeartbeatSender"]
+__all__ = ["BaseHeartbeatSender", "HeartbeatSender", "ManualHeartbeatSender"]

@@ -25,6 +25,7 @@ class BaseWorker(ABC):
         self.output_handler = middleware.RabbitMQHandler(self.host)
         self._current_batch_id = None # batch_id del batch que se esta procesando
         self.forward_empty_batches = False  
+        self.seq_destinations = set() 
 
     def start(self):
         try:
@@ -91,6 +92,8 @@ class BaseWorker(ABC):
 
     def visit_batch(self, batch_message):
         client_id = batch_message.from_client_id
+        if self.eof_coordinator.already_processed(client_id, batch_message.batch_id):
+            return  
         self._current_batch_id = batch_message.batch_id
         try:
             for payload in batch_message.payload:
@@ -102,6 +105,7 @@ class BaseWorker(ABC):
         finally:
             self._current_batch_id = None
         self.eof_coordinator.on_data_processed(client_id, len(batch_message.payload))
+        self.eof_coordinator.on_batch_processed(client_id, batch_message.batch_id)
 
     def visit_eof(self, eof_message):
         self.eof_coordinator.on_eof(eof_message.from_client_id, eof_message.payload[0])  # Notify that an EOF has been received with the count of messages processed
@@ -109,16 +113,18 @@ class BaseWorker(ABC):
     def visit_control(self, control_message):
         self.eof_coordinator.on_control(control_message.payload, control_message.from_client_id)
 
-    def _flush_all(self, client_id):
+    def _flush_all(self, client_id, total_batches=None):
         client_counts = self.emitted_counts.pop(client_id, {})
 
         for queue_name in self.output_queues:
             self.flush_batch(client_id, queue_name)
             count = client_counts.get((queue_name, None), 0)
-            if self.result_query_id is None:
-                eof_payload = [count]
-            else:
+            if self.result_query_id is not None:
                 eof_payload = [self.result_query_id]
+            elif queue_name in self.seq_destinations and total_batches is not None:
+                eof_payload = [total_batches]
+            else:
+                eof_payload = [count]
             eof_message = msg.EOFMessageType(eof_payload, client_id)
             
             self.output_handler.send(
@@ -147,10 +153,12 @@ class BaseWorker(ABC):
             for rk in r_keys:
                 self.flush_batch(client_id, exchange_name, routing_keys=[rk])
 
-    def _create_output_queue(self, queue_name):
+    def _create_output_queue(self, queue_name,carries_seq=False):
         if queue_name not in self.output_queues:
             self.output_handler.declare_queue(queue_name)
             self.output_queues.add(queue_name)
+        if carries_seq:
+            self.seq_destinations.add(queue_name)
 
     def _create_output_exchange(self, exchange_name, routing_keys):
         if exchange_name not in self.output_exchanges:

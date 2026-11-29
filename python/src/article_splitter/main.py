@@ -1,6 +1,6 @@
 import logging, os
 from common.base_worker import BaseWorker
-from common.eof_coordinator.queue_eof_coordinator import QueueEofCoordinator
+from common.eof_coordinator.queue_seq_eof_coordinator import QueueSeqEofCoordinator
 from common.message_protocol import external
 
 HOST = os.environ["RABBITMQ_HOST"]
@@ -17,17 +17,16 @@ PREVIOUS_STAGE_REPLICAS = int(os.environ.get("PREVIOUS_STAGE_REPLICAS", "1"))
 class ArticleSplitterWorker(BaseWorker):
     def __init__(self):
         super().__init__(BATCH_SIZE, HOST)
-        self._create_output_queue(YEAR_OUTPUT_QUEUE_NAME)
+        self._create_output_queue(YEAR_OUTPUT_QUEUE_NAME, carries_seq=True)
         self._create_output_queue(TOKENIZER_OUTPUT_QUEUE_NAME)
         self.forward_empty_batches = True
-        self.eof_coordinator = QueueEofCoordinator(
+        self.eof_coordinator = QueueSeqEofCoordinator(
             replica_id=REPLICA_ID,
             previous_stage_replicas=PREVIOUS_STAGE_REPLICAS,
             on_barrier=self._flush_all,
-            publish_control=self._publish_control_message,
+            publish_control=self._publish_control_message
         )
-        self._create_queue_input_handler(INPUT_QUEUE_NAME, CONTROL_EXCHANGE_NAME,
-                                         CONTROL_ROUTING_KEY, REPLICA_ID)
+        self._create_queue_input_handler(INPUT_QUEUE_NAME, CONTROL_EXCHANGE_NAME,CONTROL_ROUTING_KEY, REPLICA_ID)
 
     def process_data(self, client_id, item):
         for row in external.parse_article_records(item[0]):

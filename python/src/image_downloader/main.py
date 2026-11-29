@@ -4,7 +4,7 @@ import time
 import urllib.error
 import urllib.request
 from common.base_worker import BaseWorker
-from common.eof_coordinator.queue_eof_coordinator import QueueEofCoordinator
+from common.eof_coordinator.queue_seq_eof_coordinator import QueueSeqEofCoordinator
 from common.message_protocol.external import Query
 
 USER_AGENT = "TP-Distribuidos-FIUBA/1.0 (https://fi.uba.ar; pgillen@fi.uba.ar)"
@@ -26,12 +26,12 @@ class ImageDownloaderWorker(BaseWorker):
         super().__init__(batch_size, host)
         self._create_output_queue(q2_output_queue_name)
         self.q2_output_queue_name = q2_output_queue_name
-        self.eof_coordinator = QueueEofCoordinator(
-            replica_id=replica_id,
-            previous_stage_replicas=previous_stage_replicas,
-            on_barrier=self._flush_all,
-            publish_control=self._publish_control_message
-        )
+        self.eof_coordinator = QueueSeqEofCoordinator(
+                replica_id=REPLICA_ID,
+                previous_stage_replicas=PREVIOUS_STAGE_REPLICAS,
+                on_barrier=self._flush_all,
+                publish_control=self._publish_control_message
+            )
         self._create_queue_input_handler(input_queue_name, control_exchange_name, control_routing_key,replica_id)
         self.result_query_id = Query.Q2
 

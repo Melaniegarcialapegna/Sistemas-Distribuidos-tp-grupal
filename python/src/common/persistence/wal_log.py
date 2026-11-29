@@ -115,7 +115,7 @@ class StateManager:
                     logging.warning("Skipping corrupt WAL line %d: %s", line_number, err)
                     continue
 
-                if snapshot_lsn <= self.lsn:
+                if snapshot_lsn <= self._lsn:
                     continue
                 self._lsn = max(self._lsn, snapshot_lsn)
                 self._processed.add((client_id, batch_id))

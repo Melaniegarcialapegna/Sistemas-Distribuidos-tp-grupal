@@ -48,7 +48,7 @@ class QueueSeqEofCoordinator(EofCoordinator):
         for delta in deltas:
             self._apply(delta)
         # Si antes de caer ya estaban los N seq pero no llego a dispararse la barrera, la disparo ahora
-        for client_id, state in self._clients.items():
+        for client_id, state in list(self._clients.items()):   # _check_barrier saca clientes del dict
             self._check_barrier(client_id, state)
 
     def close(self):

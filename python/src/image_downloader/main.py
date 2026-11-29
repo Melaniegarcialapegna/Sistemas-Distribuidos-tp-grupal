@@ -1,3 +1,4 @@
+import os
 import logging
 import time
 import urllib.error
@@ -90,20 +91,10 @@ class ImageDownloaderWorker(BaseWorker):
 
 def main():
     logging.basicConfig(level=logging.INFO)
-    info = get_worker_info(require_input_queue=True)
-
     image_downloader_worker = ImageDownloaderWorker(
         BATCH_SIZE, HOST, INPUT_EXCHANGE_NAME, INPUT_ROUTING_KEY_PREFIX, CONTROL_ROUTING_KEY,
         CONTROL_EXCHANGE_NAME, Q2_OUTPUT_QUEUE_NAME, REPLICA_ID, PREVIOUS_STAGE_REPLICAS,
         STATE_DIR, SNAPSHOT_EVERY
-        info.batch_size,
-        info.service.rabbitmq_host,
-        info.input_queue_name,
-        info.control.control_routing_key,
-        info.control.control_exchange_name,
-        get_env("Q2_OUTPUT_QUEUE_NAME"),
-        info.service.replica_id,
-        info.control.previous_stage_replicas,
     )
     image_downloader_worker.start()
     return 0

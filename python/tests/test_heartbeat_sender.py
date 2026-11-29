@@ -1,7 +1,7 @@
 import os
 import sys
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
@@ -30,7 +30,7 @@ except ImportError:
     sys.modules["pika"] = mock_pika
     sys.modules["pika.exceptions"] = mock_pika_exceptions
 
-from common.heartbeat.heartbeat_sender import HeartbeatSender
+from common.heartbeat.heartbeat_sender import HeartbeatSender, ManualHeartbeatSender
 from common.message_protocol.internal import TLVDeserializer
 from common.message_protocol.msgtype import HeartbeatMessageType
 
@@ -132,6 +132,49 @@ class TestHeartbeatSender(unittest.TestCase):
         next_tick()
         self.assertEqual(len(handler.broadcasts), 1)
         self.assertEqual(len(handler.scheduled_callbacks), 0)
+
+
+class TestManualHeartbeatSender(unittest.TestCase):
+    def test_maybe_send_respects_interval(self):
+        handler = DummyMiddlewareHandler()
+        sender = ManualHeartbeatSender(
+            middleware_handler=handler,
+            service_name="gateway",
+            exchange_name="hb_ex",
+            interval=2.0,
+        )
+
+        with patch("common.heartbeat.heartbeat_sender.time.monotonic", side_effect=[10.0, 10.0, 11.0, 12.0, 12.0]):
+            self.assertTrue(sender.maybe_send())
+            self.assertEqual(len(handler.broadcasts), 1)
+
+            self.assertFalse(sender.maybe_send())
+            self.assertEqual(len(handler.broadcasts), 1)
+
+            self.assertTrue(sender.maybe_send())
+            self.assertEqual(len(handler.broadcasts), 2)
+
+        exchange, payload = handler.broadcasts[0]
+        self.assertEqual(exchange, "hb_ex")
+        msg = TLVDeserializer.deserialize_message(payload)
+        self.assertIsInstance(msg, HeartbeatMessageType)
+        self.assertEqual(msg.service_name, "gateway")
+
+    def test_send_pumps_open_connection_events(self):
+        handler = DummyMiddlewareHandler()
+        handler.connection = MagicMock()
+        handler.connection.is_open = True
+
+        sender = ManualHeartbeatSender(
+            middleware_handler=handler,
+            service_name="gateway",
+            exchange_name="hb_ex",
+            interval=1.0,
+        )
+        sender.send()
+
+        handler.connection.process_data_events.assert_called_once_with(time_limit=0)
+        self.assertEqual(len(handler.broadcasts), 1)
 
 
 if __name__ == "__main__":

@@ -99,11 +99,12 @@ class WordCounterWorker(StatefulWorker):
         client_id = delta["client_id"]
         if op == "client_done":
             self.data.pop(client_id, None)
-        client_data = self.data.setdefault(client_id, {})
-        for word, (eng_delta, fre_delta, sent) in delta["words"].items():
-            entry = client_data.setdefault(word, [WordItem(word, 0, 0), False])
-            entry[0] = entry[0] + WordItem(word, eng_delta, fre_delta)
-            entry[1] = entry[1] or sent
+        elif op == "batch_update":
+            client_data = self.data.setdefault(client_id, {})
+            for word, (eng_delta, fre_delta, sent) in delta["words"].items():
+                entry = client_data.setdefault(word, [WordItem(word, 0, 0), False])
+                entry[0] = entry[0] + WordItem(word, eng_delta, fre_delta)
+                entry[1] = entry[1] or sent
 
     def _record_batch_delta(self, client_id, word, eng_inc, fre_inc, sent):
         client_delta = self._pending_deltas.setdefault(client_id, {})

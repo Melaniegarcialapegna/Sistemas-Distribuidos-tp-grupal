@@ -23,7 +23,8 @@ CONTROL_ROUTING_KEY = os.environ.get("CONTROL_ROUTING_KEY", "")
 REPLICA_ID = os.environ.get("REPLICA_ID", "default_replica")
 PREVIOUS_STAGE_REPLICAS = int(os.environ.get("PREVIOUS_STAGE_REPLICAS", "1"))
 SNAPSHOT_EVERY = int(os.environ.get("SNAPSHOT_EVERY", 1000))
-STATE_DIR = f"data/state/worker_{REPLICA_ID}"
+STATE_ROOT = os.environ.get("STATE_ROOT", "data/state")
+STATE_DIR = f"{STATE_ROOT}/image_downloader_{REPLICA_ID}"
 
 class ImageDownloaderWorker(BaseWorker):
     def __init__(self, batch_size, host, input_exchange_name, input_routing_key_prefix, control_routing_key, control_exchange_name, q2_output_queue_name, replica_id, previous_stage_replicas, state_dir, snapshot_every):

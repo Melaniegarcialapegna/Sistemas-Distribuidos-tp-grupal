@@ -18,9 +18,12 @@ CONTROL_EXCHANGE_NAME = os.environ.get("CONTROL_EXCHANGE_NAME")
 CONTROL_ROUTING_KEY = os.environ.get("CONTROL_ROUTING_KEY", "")
 REPLICA_ID = os.environ.get("REPLICA_ID", "default_replica")
 PREVIOUS_STAGE_REPLICAS = int(os.environ.get("PREVIOUS_STAGE_REPLICAS", "1"))
+SNAPSHOT_EVERY = int(os.environ.get("SNAPSHOT_EVERY", 1000))
+STATE_ROOT = os.environ.get("STATE_ROOT", "data/state")
+STATE_DIR = f"{STATE_ROOT}/year_filter_{REPLICA_ID}"
 
 class YearFilterWorker(BaseWorker):
-    def __init__(self, batch_size, host, input_queue_name, control_routing_key, control_exchange_name, q1_output_exchange_name, q1_output_routing_key_prefix, q1_next_stage_replicas, q2_output_queue_name, replica_id, previous_stage_replicas):
+    def __init__(self, batch_size, host, input_queue_name, control_routing_key, control_exchange_name, q1_output_exchange_name, q1_output_routing_key_prefix, q1_next_stage_replicas, q2_output_queue_name, replica_id, previous_stage_replicas, state_dir, snapshot_every):
         super().__init__(batch_size, host)
         self._create_seq_output_exchange(q1_output_exchange_name, q1_output_routing_key_prefix, q1_next_stage_replicas)
         self._create_output_queue(q2_output_queue_name, carries_seq=True)
@@ -31,7 +34,9 @@ class YearFilterWorker(BaseWorker):
                     replica_id=REPLICA_ID,
                     previous_stage_replicas=PREVIOUS_STAGE_REPLICAS,
                     on_barrier=self._flush_all,
-                    publish_control=self._publish_control_message
+                    publish_control=self._publish_control_message,
+                    state_dir=state_dir,
+                    snapshot_every=snapshot_every
                 )
         self._create_queue_input_handler(input_queue_name, control_exchange_name, control_routing_key,replica_id)
 
@@ -47,7 +52,7 @@ class YearFilterWorker(BaseWorker):
 
 def main():
     logging.basicConfig(level=logging.INFO)
-    year_filter_worker = YearFilterWorker(BATCH_SIZE, HOST, INPUT_QUEUE_NAME, CONTROL_ROUTING_KEY, CONTROL_EXCHANGE_NAME, Q1_OUTPUT_EXCHANGE_NAME, Q1_OUTPUT_ROUTING_KEY_PREFIX, Q1_NEXT_STAGE_REPLICAS, Q2_OUTPUT_QUEUE_NAME, REPLICA_ID, PREVIOUS_STAGE_REPLICAS)
+    year_filter_worker = YearFilterWorker(BATCH_SIZE, HOST, INPUT_QUEUE_NAME, CONTROL_ROUTING_KEY, CONTROL_EXCHANGE_NAME, Q1_OUTPUT_EXCHANGE_NAME, Q1_OUTPUT_ROUTING_KEY_PREFIX, Q1_NEXT_STAGE_REPLICAS, Q2_OUTPUT_QUEUE_NAME, REPLICA_ID, PREVIOUS_STAGE_REPLICAS, STATE_DIR, SNAPSHOT_EVERY)
     year_filter_worker.start()
     return 0
 

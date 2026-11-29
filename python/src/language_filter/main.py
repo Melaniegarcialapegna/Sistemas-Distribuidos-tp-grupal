@@ -16,7 +16,8 @@ CONTROL_ROUTING_KEY = os.environ.get("CONTROL_ROUTING_KEY", "")
 REPLICA_ID = os.environ.get("REPLICA_ID", "default_replica")
 PREVIOUS_STAGE_REPLICAS = int(os.environ.get("PREVIOUS_STAGE_REPLICAS", "1"))
 SNAPSHOT_EVERY = int(os.environ.get("SNAPSHOT_EVERY", 1000))
-STATE_DIR = f"data/state/worker_{REPLICA_ID}"
+STATE_ROOT = os.environ.get("STATE_ROOT", "data/state")
+STATE_DIR = f"{STATE_ROOT}/language_filter_{REPLICA_ID}"
 
 
 class LanguageFilterWorker(BaseWorker):

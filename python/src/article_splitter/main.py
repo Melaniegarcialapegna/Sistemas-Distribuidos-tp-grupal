@@ -12,11 +12,16 @@ CONTROL_EXCHANGE_NAME = os.environ["CONTROL_EXCHANGE_NAME"]
 CONTROL_ROUTING_KEY = os.environ.get("CONTROL_ROUTING_KEY", "")
 REPLICA_ID = os.environ["REPLICA_ID"]
 PREVIOUS_STAGE_REPLICAS = int(os.environ.get("PREVIOUS_STAGE_REPLICAS", "1"))
+SNAPSHOT_EVERY = int(os.environ.get("SNAPSHOT_EVERY", 1000))
+STATE_ROOT = os.environ.get("STATE_ROOT", "data/state")
 
 
 class ArticleSplitterWorker(BaseWorker):
-    def __init__(self):
+    def __init__(self, state_dir="auto", snapshot_every=SNAPSHOT_EVERY):
         super().__init__(BATCH_SIZE, HOST)
+        # Una carpeta por servicio y replica: asi no se pisan entre nodos que comparten volumen
+        if state_dir == "auto":
+            state_dir = f"{STATE_ROOT}/article_splitter_{REPLICA_ID}"
         self._create_output_queue(YEAR_OUTPUT_QUEUE_NAME, carries_seq=True)
         self._create_output_queue(TOKENIZER_OUTPUT_QUEUE_NAME)
         self.forward_empty_batches = True
@@ -24,7 +29,9 @@ class ArticleSplitterWorker(BaseWorker):
             replica_id=REPLICA_ID,
             previous_stage_replicas=PREVIOUS_STAGE_REPLICAS,
             on_barrier=self._flush_all,
-            publish_control=self._publish_control_message
+            publish_control=self._publish_control_message,
+            state_dir=state_dir,
+            snapshot_every=snapshot_every,
         )
         self._create_queue_input_handler(INPUT_QUEUE_NAME, CONTROL_EXCHANGE_NAME,CONTROL_ROUTING_KEY, REPLICA_ID)
 

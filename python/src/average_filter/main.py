@@ -16,6 +16,7 @@ class AverageFilterWorker(BaseWorker):
                  results_queue, tokenizer_replicas, sum_join_amount, store_path,
                  replica_id):
         super().__init__(batch_size, host)
+        self.replica_id = replica_id
         self.result_query_id = Query.Q5
         self.clients_average = {} #{client_id : average}
         self.barriers = {} 

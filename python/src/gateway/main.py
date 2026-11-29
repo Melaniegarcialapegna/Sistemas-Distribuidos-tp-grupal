@@ -189,7 +189,12 @@ def main():
 
                     while True:
                         if response_task.ready():
-                            logging.error("handle_client_response process terminated unexpectedly")
+                            try:
+                                response_task.get(timeout=0)
+                            except Exception:
+                                logging.exception("handle_client_response process terminated with exception")
+                            else:
+                                logging.error("handle_client_response process terminated unexpectedly")
                             return 1
                         if heartbeat_sender is not None:
                             heartbeat_sender.maybe_send()

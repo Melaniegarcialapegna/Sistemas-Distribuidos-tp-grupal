@@ -193,15 +193,16 @@ class ResultsDispatcher:
         if replica_id in received:
             return  # EOF duplicado de la misma réplica
         received.add(replica_id)
+        is_query_done = len(received) >= self.expected_eofs[query_id]
+        if is_query_done:
+            done.add(query_id)
         self._persist_delta(
             client_id,
             {"op": "eof", "client_id": client_id, "query_id": query_id, "replica_id": replica_id},
         )
 
-        if len(received) < self.expected_eofs[query_id]:
+        if not is_query_done:
             return
-
-        done.add(query_id)
 
         if not self._try_send(
             client_id, lambda sock, lock: self._send_query_done(sock, lock, query_id)
@@ -257,7 +258,14 @@ class ResultsDispatcher:
 
     def _restore_snapshot(self, state):
         self.eofs_received = {
-            int(cid): {int(qid): set(replicas) for qid, replicas in qmap.items()}
+            int(cid): {
+                int(qid): (
+                    {f"anon-{i}" for i in range(replicas)}
+                    if isinstance(replicas, int)
+                    else set(replicas)
+                )
+                for qid, replicas in qmap.items()
+            }
             for cid, qmap in state.get("eofs_received", {}).items()
         }
         self.queries_done = {
@@ -278,7 +286,10 @@ class ResultsDispatcher:
         if op == "eof":
             query_id = delta["query_id"]
             received = self.eofs_received.setdefault(client_id, {}).setdefault(query_id, set())
-            received.add(str(delta["replica_id"]))
+            replica_id = delta.get("replica_id")
+            if replica_id is None:
+                replica_id = f"anon-{len(received)}"
+            received.add(str(replica_id))
             if query_id in self.expected_eofs and len(received) >= self.expected_eofs[query_id]:
                 self.queries_done.setdefault(client_id, set()).add(query_id)
         elif op == "seen":

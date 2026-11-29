@@ -74,6 +74,8 @@ def generate_gateway(wanted_queries, replicas):
         "    - RESULTS_QUEUE=results_queue",
         "    - RAW_ARTICLES_QUEUE=raw_articles_queue",
         f"    - QUERIES={queries_str}",
+        "    - PERSISTENCE_DIRECTORY=/data/state/gateway",
+        "    - SNAPSHOT_EVERY=1000",
     ]
     if 1 in wanted_queries:
         env_lines.append(f"    - Q1_EOF_EXPECTED={replicas.get('LANGUAGE_FILTER', 1)}")
@@ -95,6 +97,8 @@ def generate_gateway(wanted_queries, replicas):
     depends_on:
       rabbitmq:
         condition: service_healthy
+    volumes:
+    - ./state/gateway:/data/state/gateway
     environment:
 {env_block}"""
 
@@ -340,7 +344,11 @@ def generate_hashers(count, prev_replicas, next_replicas):
     - RABBITMQ_HOST=rabbitmq
     - PREVIOUS_STAGE_REPLICAS={prev_replicas}
     - NEXT_STAGE_REPLICAS={next_replicas}
-    - PYTHONUNBUFFERED=1""")
+    - STATE_DIR=/data/state/worker_{i}
+    - SNAPSHOT_EVERY=1000
+    - PYTHONUNBUFFERED=1
+    volumes:
+    - ./state/word_counter_{i}:/data/state/worker_{i}""")
     return "\n\n".join(blocks)
 
 
@@ -368,7 +376,11 @@ def generate_word_counters(count, prev_replicas, next_replicas):
     - RABBITMQ_HOST=rabbitmq
     - PREVIOUS_STAGE_REPLICAS={prev_replicas}
     - NEXT_STAGE_REPLICAS={next_replicas}
-    - PYTHONUNBUFFERED=1""")
+    - STATE_DIR=/data/state/worker_{i}
+    - SNAPSHOT_EVERY=1000
+    - PYTHONUNBUFFERED=1
+    volumes:
+    - ./state/word_counter_{i}:/data/state/worker_{i}""")
     return "\n\n".join(blocks)
 
 
@@ -480,7 +492,9 @@ def generate_average_filters(count, tokenizer_replicas, sum_join_amount):
     - TOKENIZER_REPLICAS={tokenizer_replicas}
     - SUM_JOIN_AMOUNT={sum_join_amount}
     - STORE_PATH={store_path}
-    - PYTHONUNBUFFERED=1""")
+    - PYTHONUNBUFFERED=1
+    volumes:
+    - ./state/average_filter_{i}:{store_path}""")
     return "\n\n".join(blocks)
 
 
@@ -539,7 +553,7 @@ def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count
         needed_nodes.update(QUERY_NODES[q])
 
     client_depends = ["gateway"]
-    worker_containers = []
+    worker_containers = ["gateway"]
     for node in NODE_ORDER:
         if node in needed_nodes:
             count = replicas.get(node, 1)
@@ -594,7 +608,8 @@ def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count
     if "AVERAGE_FILTER" in needed_nodes:
         services.append(generate_average_filters(replicas["AVERAGE_FILTER"], replicas["TOKENIZER"], replicas["SUM_JOIN"]))
 
-    # Por el momento excluimos client, gateway y rabbitmq (primeros 3 bloques) del monitoreo de heartbeats
+    # Inyectamos monitoreo de heartbeats en gateway y todos los workers (excluimos client y rabbitmq)
+    services[1] = inject_worker_heartbeat_env(services[1])
     services[3:] = [inject_worker_heartbeat_env(s) for s in services[3:]]
 
     watchdogs_block = generate_watchdogs(watchdog_count, worker_containers)

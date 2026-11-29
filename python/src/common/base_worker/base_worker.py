@@ -4,8 +4,9 @@ import signal
 import sys
 
 from common import middleware, message_protocol
-from common.message_protocol import msgtype as msg
+from common.message_protocol import internal
 from common.utils import seq_replica_index
+from common.message_protocol import msgtype as msg
 
 class BaseWorker(ABC):
 
@@ -26,11 +27,13 @@ class BaseWorker(ABC):
         self._current_batch_id = None # batch_id del batch que se esta procesando
         self.forward_empty_batches = False  
         self.seq_destinations = set() 
-        self.seq_exchanges = {}   # {exchange: (routing_key_prefix, next_stage_replicas)}
-        self.deduplicator = None  # se lo setea el que lo necesite
+        self.seq_exchanges = {}  # {exchange_name: (routing_key_prefix, next_stage_replicas)}
 
     def start(self):
         try:
+            recover = getattr(getattr(self, "eof_coordinator", None), "recover", None)
+            if recover:
+                recover()  # reconstruye seqs vistos/total/barreras desde disco antes de consumir
             if self.input_handler:
                 logging.info("Starting to consume messages...")
                 self.input_handler.start_consuming()
@@ -43,6 +46,12 @@ class BaseWorker(ABC):
             self.stop()
 
     def stop(self):
+        close = getattr(getattr(self, "eof_coordinator", None), "close", None)
+        if close:
+            try:
+                close()
+            except Exception as e:
+                logging.debug(f"Error while closing eof coordinator: {e}")
         if getattr(self, "input_handler", None):
             try:
                 self.input_handler.close()
@@ -95,31 +104,20 @@ class BaseWorker(ABC):
     def visit_batch(self, batch_message):
         client_id = batch_message.from_client_id
         batch_id = batch_message.batch_id
-
         if self.eof_coordinator.already_processed(client_id, batch_id):
-            return
-
-        if self.deduplicator and self.deduplicator.is_duplicate(client_id, batch_id):
-            logging.info(f"Client {client_id}: batch {batch_id} duplicado, se descarta")
-            self.eof_coordinator.on_batch_processed(client_id, batch_id)
-            return
-
+            return  
         self._current_batch_id = batch_message.batch_id
         try:
             for payload in batch_message.payload:
                 self.process_data(client_id, payload)
             self._flush_pending(client_id)
         except Exception:
-            self.outgoing_batches.pop(client_id, None)  # descarto lo emitido a medias
+            self.outgoing_batches.pop(client_id, None) #descarto lo emitido a medias
             raise
         finally:
             self._current_batch_id = None
-
         self.eof_coordinator.on_data_processed(client_id, len(batch_message.payload))
         self.eof_coordinator.on_batch_processed(client_id, batch_message.batch_id)
-
-        if self.deduplicator:
-            self.deduplicator.mark_seen(client_id, batch_id)
 
     def visit_eof(self, eof_message):
         self.eof_coordinator.on_eof(eof_message.from_client_id, eof_message.payload[0])  # Notify that an EOF has been received with the count of messages processed
@@ -147,10 +145,11 @@ class BaseWorker(ABC):
             )
 
         for exchange_name, r_keys in self.output_exchanges.items():
+            # En un exchange por seq el EOF lleva el total de batches (no el count), y va a todas las replicas
+            carries_seq = exchange_name in self.seq_exchanges and total_batches is not None
             for rk in r_keys:
                 self.flush_batch(client_id, exchange_name, routing_keys=[rk])
                 count = client_counts.get((exchange_name, (rk,)), 0)
-                carries_seq = exchange_name in self.seq_exchanges and total_batches is not None
                 eof_message = msg.EOFMessageType([total_batches if carries_seq else count], client_id)
                 self.output_handler.send(
                     exchange_name,
@@ -166,9 +165,10 @@ class BaseWorker(ABC):
             self.flush_batch(client_id, queue_name, force=send_empty)
         for exchange_name, r_keys in self.output_exchanges.items():
             if exchange_name in self.seq_exchanges:
+                # Solo la replica dueña del seq recibe el batch (aunque sea vacio, para que no falte ningun seq)
                 owner_rk = self._seq_routing_key(client_id, exchange_name)
                 self.flush_batch(client_id, exchange_name, routing_keys=[owner_rk], force=send_empty)
-                continue  
+                continue
             for rk in r_keys:
                 self.flush_batch(client_id, exchange_name, routing_keys=[rk])
 
@@ -184,6 +184,21 @@ class BaseWorker(ABC):
             self.output_handler.declare_exchange(exchange_name)
             self.output_exchanges[exchange_name] = routing_keys
 
+    def _create_seq_output_exchange(self, exchange_name, routing_key_prefix, next_stage_replicas):
+        """Exchange de salida con afinidad por seq: cada (client_id, seq) va siempre a la misma replica de la etapa siguiente."""
+        routing_keys = [f"{routing_key_prefix}_{i}" for i in range(next_stage_replicas)]
+        self._create_output_exchange(exchange_name, routing_keys)
+        self.seq_exchanges[exchange_name] = (routing_key_prefix, next_stage_replicas)
+
+    def _seq_routing_key(self, client_id, exchange_name):
+        if self._current_batch_id is None:
+            raise RuntimeError("emit por seq solo es valido mientras se procesa un batch")
+        prefix, replicas = self.seq_exchanges[exchange_name]
+        return f"{prefix}_{seq_replica_index(client_id, self._current_batch_id, replicas)}"
+
+    def emit_by_seq(self, client_id, exchange_name, item):
+        self.emit(client_id, exchange_name, item, routing_keys=[self._seq_routing_key(client_id, exchange_name)])
+
     def _create_queue_input_handler(self, queue_name, control_exchange_name, control_routing_key,replica_id):
         self.control_exchange_name = control_exchange_name
         self.control_routing_key = control_routing_key
@@ -194,6 +209,14 @@ class BaseWorker(ABC):
     def _create_exchange_input_handler(self, exchange_name, routing_keys,replica_id):
         self.input_handler = middleware.RabbitMQHandler(self.host)
         self.input_handler.subscribe_to_exchange(exchange_name, routing_keys, callback=self._handle_message,queue_name=f"{exchange_name}_{replica_id}",)
+
+    def _create_seq_exchange_input_handler(self, exchange_name, routing_key, control_exchange_name, control_routing_key, replica_id):
+        """Entrada por exchange con afinidad por seq + el exchange de control de la etapa."""
+        self.control_exchange_name = control_exchange_name
+        self.control_routing_key = control_routing_key
+        self.input_handler = middleware.RabbitMQHandler(self.host)
+        self.input_handler.subscribe_to_exchange(exchange_name, [routing_key], callback=self._handle_message, queue_name=f"{exchange_name}_{replica_id}")
+        self.input_handler.subscribe_to_exchange(control_exchange_name, [control_routing_key], callback=self._handle_message, queue_name=f"{control_exchange_name}_{replica_id}")
 
     def _publish_control_message(self, payload, client_id):
         message = msg.ControlMessageType(payload, client_id)
@@ -217,28 +240,6 @@ class BaseWorker(ABC):
     def process_data(self, client_id, payload):
         pass
 
-    def _create_seq_output_exchange(self, exchange_name, routing_key_prefix, next_stage_replicas):
-        routing_keys = [f"{routing_key_prefix}_{i}" for i in range(next_stage_replicas)]
-        self._create_output_exchange(exchange_name, routing_keys)
-        self.seq_exchanges[exchange_name] = (routing_key_prefix, next_stage_replicas)
-
-    def _seq_routing_key(self, client_id, exchange_name):
-        prefix, replicas = self.seq_exchanges[exchange_name]
-        return f"{prefix}_{seq_replica_index(client_id, self._current_batch_id, replicas)}"
-
-    def emit_by_seq(self, client_id, exchange_name, item):
-        self.emit(client_id, exchange_name, item,
-                routing_keys=[self._seq_routing_key(client_id, exchange_name)])
-
-    def _create_seq_exchange_input_handler(self, exchange_name, routing_key,
-                                        control_exchange_name, control_routing_key, replica_id):
-        self.control_exchange_name = control_exchange_name
-        self.control_routing_key = control_routing_key
-        self.input_handler = middleware.RabbitMQHandler(self.host)
-        self.input_handler.subscribe_to_exchange(exchange_name, [routing_key],
-            callback=self._handle_message, queue_name=f"{exchange_name}_{replica_id}")
-        self.input_handler.subscribe_to_exchange(control_exchange_name, [control_routing_key],
-            callback=self._handle_message, queue_name=f"{control_exchange_name}_{replica_id}")
 
 
 class YearFilter(BaseWorker):
@@ -295,4 +296,3 @@ class Top20Filter(BaseWorker):
     @abstractmethod
     def __init__(self, batch_size, host):
         pass
-

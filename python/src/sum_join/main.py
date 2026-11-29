@@ -54,6 +54,7 @@ class SumJoinWorker(StatefulWorker):
         else:
             logging.info(f"Client {client_id}: no partial sums on this replica")
         self._flush_all(client_id)
+        self.update_state(client_id, "done", {"op": "client_done", "client_id": client_id})
 
     def serialize_state(self):
         return {
@@ -75,18 +76,14 @@ class SumJoinWorker(StatefulWorker):
         self._pending_deltas.clear()
 
     def apply_delta(self, delta):
-        op = delta.get("op")
-        if op == "eof":
-            return
-
-        if op == "batch_update":
-            client_id = int(delta["client_id"])
-            len_delta = delta.get("len_delta", 0)
-            abstracts_delta = delta.get("abstracts_delta", 0)
-
-            entry = self.totals.setdefault(client_id, [0, 0])
-            entry[0] += len_delta
-            entry[1] += abstracts_delta
+        client_id = int(delta["client_id"])
+        operation = delta.get("op")
+        if operation == "client_done":
+            self.totals.pop(client_id, None)
+        elif operation == "batch_update":
+            totals = self.totals.setdefault(client_id, [0, 0])
+            totals[0] += delta["len_delta"]
+            totals[1] += delta["abstracts_delta"]
 
     def _record_batch_delta(self, client_id, len_inc, abstracts_inc):
         pending = self._pending_deltas.setdefault(client_id, [0, 0])

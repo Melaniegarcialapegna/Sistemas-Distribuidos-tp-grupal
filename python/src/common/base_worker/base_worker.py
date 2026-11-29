@@ -133,7 +133,10 @@ class BaseWorker(ABC):
         client_id = batch_message.from_client_id
         batch_id = batch_message.batch_id
         if self.eof_coordinator.already_processed(client_id, batch_id):
-            return  
+            # Reavisa que lo tiene : si la replica se cayo despues de guardar el seq y antes
+            # de publicar PROCESSED las demas replicas no se enteraron y su barrera quedaria colgada
+            self.eof_coordinator.on_batch_processed(client_id, batch_id)
+            return
         self._current_batch_id = batch_message.batch_id
         try:
             for payload in batch_message.payload:

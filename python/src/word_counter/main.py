@@ -4,7 +4,7 @@ from common.base_worker import StatefulWorker
 from common.eof_coordinator.exchange_eof_coordinator import ExchangeEofCoordinator
 from common.message_protocol.external import Query
 from common.word_item import WordItem
-from common.utils import fnv1a_32
+from common.utils import fnv1a_32, get_env, get_worker_info
 
 
 HOST = os.environ.get("RABBITMQ_HOST")
@@ -128,6 +128,7 @@ class WordCounterWorker(StatefulWorker):
 
 def main():
     logging.basicConfig(level=logging.INFO)
+    info = get_worker_info()
 
     word_counter_worker = WordCounterWorker(
         BATCH_SIZE, HOST, INPUT_EXCHANGE_NAME, INPUT_EXCHANGE_PREFIX,

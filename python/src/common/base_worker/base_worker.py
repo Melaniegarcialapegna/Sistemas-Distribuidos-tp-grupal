@@ -120,7 +120,7 @@ class BaseWorker(ABC):
             self.flush_batch(client_id, queue_name)
             count = client_counts.get((queue_name, None), 0)
             if self.result_query_id is not None:
-                eof_payload = [self.result_query_id]
+                eof_payload = [self.result_query_id, str(self.eof_coordinator.replica_id)]
             elif queue_name in self.seq_destinations and total_batches is not None:
                 eof_payload = [total_batches]
             else:

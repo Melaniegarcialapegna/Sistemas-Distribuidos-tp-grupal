@@ -22,7 +22,8 @@ class ResultsDispatcher:
                     self._on_batch(message, client_socket, lock)
                 elif isinstance(message, EOFMessageType):
                     query_id = message.payload[0]
-                    self._on_eof(client_id, query_id, client_socket, lock)
+                    replica_id = message.payload[1] if len(message.payload) > 1 else None
+                    self._on_eof(client_id, query_id, replica_id, client_socket, lock)
             except OSError:
                 self._forget_client(client_id) # desconected client
 
@@ -48,20 +49,24 @@ class ResultsDispatcher:
                                       external.MsgType.QUERY_RESULT_BATCH,
                                       query_id, rows)
 
-    def _on_eof(self, client_id, query_id, client_socket, lock):
+    def _on_eof(self, client_id, query_id, replica_id, client_socket, lock):
         if query_id not in self.expected_eofs:
             return
-        received = self.eofs_received.setdefault(client_id, {})
-        received[query_id] = received.get(query_id, 0) + 1
+        done = self.queries_done.setdefault(client_id, set())
+        if query_id in done:
+            return  # EOF duplicado o tardío: no se vuelve a avisar
 
-        if received[query_id] >= self.expected_eofs[query_id]:
+        received = self.eofs_received.setdefault(client_id, {}).setdefault(query_id, set())
+        if replica_id is None:
+            replica_id = f"anon-{len(received)}"
+        received.add(replica_id)
+
+        if len(received) >= self.expected_eofs[query_id]:
             with lock:
                 external.send_msg(client_socket, external.MsgType.QUERY_DONE, query_id)
-
-            done = self.queries_done.setdefault(client_id, set())
             done.add(query_id)
             if len(done) >= len(self.expected_eofs):
-                self._forget_client(client_id) # 5 queries finished
+                self._forget_client(client_id)
 
     def _forget_client(self, client_id):
         for i, (handler, socket, lock) in enumerate(self.client_list):

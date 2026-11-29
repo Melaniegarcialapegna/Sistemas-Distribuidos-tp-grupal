@@ -1,11 +1,11 @@
 import logging
-import os
 import time
 import urllib.error
 import urllib.request
 from common.base_worker import BaseWorker
 from common.eof_coordinator.queue_seq_eof_coordinator import QueueSeqEofCoordinator
 from common.message_protocol.external import Query
+from common.utils import get_env, get_worker_info
 
 USER_AGENT = "TP-Distribuidos-FIUBA/1.0 (https://fi.uba.ar; pgillen@fi.uba.ar)"
 MAX_RETRIES = 1
@@ -90,11 +90,20 @@ class ImageDownloaderWorker(BaseWorker):
 
 def main():
     logging.basicConfig(level=logging.INFO)
+    info = get_worker_info(require_input_queue=True)
 
     image_downloader_worker = ImageDownloaderWorker(
         BATCH_SIZE, HOST, INPUT_EXCHANGE_NAME, INPUT_ROUTING_KEY_PREFIX, CONTROL_ROUTING_KEY,
         CONTROL_EXCHANGE_NAME, Q2_OUTPUT_QUEUE_NAME, REPLICA_ID, PREVIOUS_STAGE_REPLICAS,
         STATE_DIR, SNAPSHOT_EVERY
+        info.batch_size,
+        info.service.rabbitmq_host,
+        info.input_queue_name,
+        info.control.control_routing_key,
+        info.control.control_exchange_name,
+        get_env("Q2_OUTPUT_QUEUE_NAME"),
+        info.service.replica_id,
+        info.control.previous_stage_replicas,
     )
     image_downloader_worker.start()
     return 0

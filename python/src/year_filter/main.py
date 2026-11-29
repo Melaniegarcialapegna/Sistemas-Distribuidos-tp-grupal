@@ -1,9 +1,11 @@
 import logging
-import os
 from common.base_worker import BaseWorker
+from common.eof_coordinator.queue_eof_coordinator import QueueEofCoordinator
+from common.utils import get_env, get_worker_info
 from common.eof_coordinator.queue_seq_eof_coordinator import QueueSeqEofCoordinator
 
 FILTER_YEAR = 2020
+
 HOST = os.environ.get("RABBITMQ_HOST")
 INPUT_QUEUE_NAME = os.environ.get("INPUT_QUEUE_NAME")
 Q1_OUTPUT_EXCHANGE_NAME = os.environ.get("Q1_OUTPUT_EXCHANGE_NAME")
@@ -44,7 +46,19 @@ class YearFilterWorker(BaseWorker):
 
 def main():
     logging.basicConfig(level=logging.INFO)
+    info = get_worker_info(require_input_queue=True)
 
+    year_filter_worker = YearFilterWorker(
+        info.batch_size,
+        info.service.rabbitmq_host,
+        info.input_queue_name,
+        info.control.control_routing_key,
+        info.control.control_exchange_name,
+        get_env("Q1_OUTPUT_QUEUE_NAME"),
+        get_env("Q2_OUTPUT_QUEUE_NAME"),
+        info.service.replica_id,
+        info.control.previous_stage_replicas,
+    )
     year_filter_worker = YearFilterWorker(BATCH_SIZE, HOST, INPUT_QUEUE_NAME, CONTROL_ROUTING_KEY, CONTROL_EXCHANGE_NAME, Q1_OUTPUT_EXCHANGE_NAME, Q1_OUTPUT_ROUTING_KEY_PREFIX, Q1_NEXT_STAGE_REPLICAS, Q2_OUTPUT_QUEUE_NAME, REPLICA_ID, PREVIOUS_STAGE_REPLICAS)
     year_filter_worker.start()
     return 0

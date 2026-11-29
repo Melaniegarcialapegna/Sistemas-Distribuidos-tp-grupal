@@ -4,7 +4,7 @@ from common.base_worker import StatefulWorker
 from common.eof_coordinator.exchange_eof_coordinator import ExchangeEofCoordinator
 from common.message_protocol.external import Query
 from common.word_item import WordItem
-from common.utils import fnv1a_32
+from common.utils import fnv1a_32, get_env, get_worker_info
 
 
 HOST = os.environ.get("RABBITMQ_HOST")
@@ -19,7 +19,7 @@ TOP_SIZE = int(os.environ.get("TOP_SIZE", 20))
 PREVIOUS_STAGE_REPLICAS = int(os.environ.get("PREVIOUS_STAGE_REPLICAS", "1"))
 NEXT_STAGE_REPLICAS = int(os.environ.get("NEXT_STAGE_REPLICAS", "1"))
 SNAPSHOT_EVERY = int(os.environ.get("SNAPSHOT_EVERY", 1000))
-STATE_DIR = f"data/state/worker_{REPLICA_ID}"
+STATE_DIR = f"data/state/word_counter/worker_{REPLICA_ID}"
 
 class WordCounterWorker(StatefulWorker):
     def __init__(self, batch_size, host, input_exchange_name, input_exchange_prefix, replica_id, results_queue_name, top_exchange_name, top_exchange_rk_prefix, top_size, previous_stage_replicas, next_stage_replicas, state_dir, snapshot_every):
@@ -73,6 +73,7 @@ class WordCounterWorker(StatefulWorker):
         self.emit(client_id, self.top_exchange_name, [sorted_counts], routing_keys=[routing_key]) # Enviamos los top k al top_queue
 
         self._flush_all(client_id)
+        self.update_state(client_id, "done", {"op": "client_done", "client_id": client_id})
 
     def serialize_state(self):
         return {
@@ -91,17 +92,19 @@ class WordCounterWorker(StatefulWorker):
             }
             for client_id, words in state.items()
         }
+        self._pending_deltas.clear()
 
     def apply_delta(self, delta):
         op = delta.get("op")
         client_id = delta["client_id"]
-        if op == "eof":
-            return
-        client_data = self.data.setdefault(client_id, {})
-        for word, (eng_delta, fre_delta, sent) in delta["words"].items():
-            entry = client_data.setdefault(word, [WordItem(word, 0, 0), False])
-            entry[0] = entry[0] + WordItem(word, eng_delta, fre_delta)
-            entry[1] = entry[1] or sent
+        if op == "client_done":
+            self.data.pop(client_id, None)
+        elif op == "batch_update":
+            client_data = self.data.setdefault(client_id, {})
+            for word, (eng_delta, fre_delta, sent) in delta["words"].items():
+                entry = client_data.setdefault(word, [WordItem(word, 0, 0), False])
+                entry[0] = entry[0] + WordItem(word, eng_delta, fre_delta)
+                entry[1] = entry[1] or sent
 
     def _record_batch_delta(self, client_id, word, eng_inc, fre_inc, sent):
         client_delta = self._pending_deltas.setdefault(client_id, {})
@@ -128,6 +131,7 @@ class WordCounterWorker(StatefulWorker):
 
 def main():
     logging.basicConfig(level=logging.INFO)
+    info = get_worker_info()
 
     word_counter_worker = WordCounterWorker(
         BATCH_SIZE, HOST, INPUT_EXCHANGE_NAME, INPUT_EXCHANGE_PREFIX,

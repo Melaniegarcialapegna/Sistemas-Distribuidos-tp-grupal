@@ -1,8 +1,8 @@
 import logging
-import os
 from common.base_worker import BaseWorker
 from common.eof_coordinator.queue_seq_eof_coordinator import QueueSeqEofCoordinator
 from common.message_protocol.external import Query
+from common.utils import get_env, get_worker_info
 
 ENGLISH_LANGUAGE = 'en'
 HOST = os.environ.get("RABBITMQ_HOST")
@@ -16,6 +16,7 @@ REPLICA_ID = os.environ.get("REPLICA_ID", "default_replica")
 PREVIOUS_STAGE_REPLICAS = int(os.environ.get("PREVIOUS_STAGE_REPLICAS", "1"))
 SNAPSHOT_EVERY = int(os.environ.get("SNAPSHOT_EVERY", 1000))
 STATE_DIR = f"data/state/worker_{REPLICA_ID}"
+
 
 class LanguageFilterWorker(BaseWorker):
     def __init__(self, batch_size, host, input_exchange_name, input_routing_key_prefix, control_routing_key, control_exchange_name, q1_output_queue_name, replica_id, previous_stage_replicas, state_dir, snapshot_every):
@@ -43,11 +44,20 @@ class LanguageFilterWorker(BaseWorker):
 
 def main():
     logging.basicConfig(level=logging.INFO)
+    info = get_worker_info(require_input_queue=True)
 
     language_filter_worker = LanguageFilterWorker(
         BATCH_SIZE, HOST, INPUT_EXCHANGE_NAME, INPUT_ROUTING_KEY_PREFIX, CONTROL_ROUTING_KEY,
         CONTROL_EXCHANGE_NAME, Q1_OUTPUT_QUEUE_NAME, REPLICA_ID, PREVIOUS_STAGE_REPLICAS,
         STATE_DIR, SNAPSHOT_EVERY
+        info.batch_size,
+        info.service.rabbitmq_host,
+        info.input_queue_name,
+        info.control.control_routing_key,
+        info.control.control_exchange_name,
+        get_env("Q1_OUTPUT_QUEUE_NAME"),
+        info.service.replica_id,
+        info.control.previous_stage_replicas,
     )
     language_filter_worker.start()
     return 0

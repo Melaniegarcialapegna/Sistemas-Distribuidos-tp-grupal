@@ -1,9 +1,8 @@
-import os
 import logging
-from common.base_worker import BaseWorker
+import os
+from common.base_worker import StatefulWorker
 from common.eof_coordinator.queue_eof_coordinator import QueueEofCoordinator
-from common.utils import fnv1a_32
-
+from common.utils import fnv1a_32, get_env, get_worker_info
 
 HOST = os.environ.get("RABBITMQ_HOST")
 INPUT_QUEUE_NAME = os.environ.get("INPUT_QUEUE_NAME")
@@ -15,13 +14,18 @@ SUM_JOIN_AMOUNT = int(os.environ.get("SUM_JOIN_AMOUNT", 1))
 REPLICA_ID = os.environ.get("REPLICA_ID", "default_replica")
 PREVIOUS_STAGE_REPLICAS = int(os.environ.get("PREVIOUS_STAGE_REPLICAS", "1"))
 SUM_JOIN_PREFIX = "sum_join_exchange"
+SNAPSHOT_EVERY = int(os.environ.get("SNAPSHOT_EVERY", 1000))
+STATE_DIR = f"data/state/sum/worker_{REPLICA_ID}"
 
-class SumWorker(BaseWorker):
+
+class SumWorker(StatefulWorker):
     def __init__(self, batch_size, host, input_queue_name, control_exchange_name,
                  control_routing_key, sum_join_exchange, sum_join_amount,
-                 replica_id, previous_stage_replicas):
-        super().__init__(batch_size, host)
+                 replica_id, previous_stage_replicas, state_dir=STATE_DIR,
+                 snapshot_every=SNAPSHOT_EVERY):
+        super().__init__(batch_size, host, state_dir, snapshot_every)
         self.totals = {} #{client_id: [total_len, total_abstracts]}
+        self._pending_deltas = {}
 
         self.sum_join_exchange = sum_join_exchange
         self.sum_join_amount = sum_join_amount
@@ -41,6 +45,7 @@ class SumWorker(BaseWorker):
         total = self.totals.setdefault(client_id, [0, 0])
         total[0] += message[0] #len of the abstract
         total[1] += 1 # one abstract more
+        self._record_batch_delta(client_id, message)
 
     def _on_barrier(self,client_id):
         if client_id in self.totals:
@@ -54,19 +59,68 @@ class SumWorker(BaseWorker):
         else:
             logging.info(f"Client {client_id}: this replica dont processed any abstract)")
         self._flush_all(client_id)
+        self.update_state(client_id, "done", {"op": "client_done", "client_id": client_id})
 
+    def serialize_state(self):
+         return {
+             str(client_id): {
+                "total_len": entry[0],
+                "total_abstracts": entry[1]
+            }
+            for client_id, entry in self.totals.items()
+        }
+
+    def restore_snapshot(self, state):
+        self.totals = {
+            int(client_id): [
+                entry.get("total_len", 0),
+                entry.get("total_abstracts", 0),
+            ]
+            for client_id, entry in state.items()
+        }
+        self._pending_deltas.clear()
+
+    def apply_delta(self, delta):
+        client_id = int(delta["client_id"])
+        operation = delta.get("op")
+        if operation == "client_done":
+            self.totals.pop(client_id, None)
+        elif operation == "batch_update":
+            totals = self.totals.setdefault(client_id, [0, 0])
+            totals[0] += delta["len_delta"]
+            totals[1] += delta["abstracts_delta"]
+
+    def build_batch_delta(self, client_id):
+        client_delta = self._pending_deltas.pop(client_id, None)
+        if client_delta is None:
+            return None
+
+        return {
+            "op": "batch_update",
+            "client_id": client_id,
+            "len_delta": client_delta[0],
+            "abstracts_delta": client_delta[1],
+        }
+
+    def _record_batch_delta(self, client_id, message):
+        pending = self._pending_deltas.setdefault(client_id, [0, 0])
+        pending[0] += message[0]
+        pending[1] += 1
 
 def main():
     logging.basicConfig(level=logging.INFO)
+    info = get_worker_info(require_input_queue=True)
+    sum_join_exchange = get_env("SUM_JOIN_EXCHANGE")
+    sum_join_amount = get_env("SUM_JOIN_AMOUNT", int, default=1)
 
     sum_worker = SumWorker(
         BATCH_SIZE, HOST, INPUT_QUEUE_NAME, CONTROL_EXCHANGE_NAME,
         CONTROL_ROUTING_KEY, SUM_JOIN_EXCHANGE, SUM_JOIN_AMOUNT,
-        REPLICA_ID, PREVIOUS_STAGE_REPLICAS
+        REPLICA_ID, PREVIOUS_STAGE_REPLICAS, STATE_DIR, SNAPSHOT_EVERY,
     )
 
-    logging.info(f"Sum replica {REPLICA_ID} started: input={INPUT_QUEUE_NAME} "
-                 f"output={SUM_JOIN_EXCHANGE} x{SUM_JOIN_AMOUNT} previous_replicas={PREVIOUS_STAGE_REPLICAS}")
+    logging.info(f"Sum replica {info.service.replica_id} started: input={info.input_queue_name} "
+                 f"output={sum_join_exchange} x{sum_join_amount} previous_replicas={info.control.previous_stage_replicas}")
     
     sum_worker.start()
     return 0

@@ -80,13 +80,13 @@ class TestUtils(unittest.TestCase):
                 get_heartbeat_config(required=True)
 
         env = {
-            "HEARTBEAT_EXCHANGE_NAME": "hb_ex",
+            "HEARTBEAT_TARGETS": "watchdog_0:9000,watchdog_1:9000",
             "HEARTBEAT_INTERVAL": "1.5",
             "SERVICE_NAME": "tokenizer_0",
         }
         with patch.dict(os.environ, env, clear=True):
             cfg = get_heartbeat_config(required=False, require_service_name=True)
-            self.assertEqual(cfg.exchange_name, "hb_ex")
+            self.assertEqual(cfg.targets, [("watchdog_0", 9000), ("watchdog_1", 9000)])
             self.assertEqual(cfg.interval, 1.5)
             self.assertEqual(cfg.service_name, "tokenizer_0")
 
@@ -138,14 +138,15 @@ class TestUtils(unittest.TestCase):
             "REPLICA_ID": "1",
             "TOTAL_WATCHDOGS": "3",
             "ELECTION_TIMEOUT": "1.5",
-            "HEARTBEAT_EXCHANGE_NAME": "hb_ex",
+            "HEARTBEAT_TARGETS": "watchdog_0:9000,watchdog_1:9000",
             "WATCHDOG_EXCHANGE_NAME": "wd_ex",
         }
         with patch.dict(os.environ, full_env, clear=True):
             cfg = get_watchdog_config()
             self.assertEqual(cfg.service.rabbitmq_host, "localhost")
             self.assertEqual(cfg.service.replica_id, 1)
-            self.assertEqual(cfg.heartbeat.exchange_name, "hb_ex")
+            self.assertEqual(cfg.heartbeat.targets, [("watchdog_0", 9000), ("watchdog_1", 9000)])
+            self.assertEqual(cfg.heartbeat_udp_port, 9000)
             self.assertEqual(cfg.watchlist, ["worker_0", "worker_1"])
             self.assertEqual(cfg.total_watchdogs, 3)
 

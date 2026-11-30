@@ -134,7 +134,7 @@ class TestBaseWorker(unittest.TestCase):
         self.worker.input_handler = mock_input_handler
 
         env = {
-            "HEARTBEAT_EXCHANGE_NAME": "hb_ex",
+            "HEARTBEAT_TARGETS": "watchdog_0:9000,watchdog_1:9000",
             "SERVICE_NAME": "worker_0",
             "HEARTBEAT_INTERVAL": "2.5",
         }
@@ -146,10 +146,11 @@ class TestBaseWorker(unittest.TestCase):
                 self.worker.start()
 
                 mock_hb_cls.assert_called_once_with(
-                    middleware_handler=mock_input_handler,
+                    targets=[("watchdog_0", 9000), ("watchdog_1", 9000)],
                     service_name="worker_0",
-                    exchange_name="hb_ex",
                     interval=2.5,
+                    middleware_handler=mock_input_handler,
+                    log_intervals=False,
                 )
                 mock_hb_instance.start.assert_called_once()
                 mock_input_handler.start_consuming.assert_called_once()
@@ -157,6 +158,21 @@ class TestBaseWorker(unittest.TestCase):
 
     def test_start_heartbeat_fails_if_service_name_missing(self):
         self.worker.input_handler = MagicMock()
-        with patch.dict(os.environ, {"HEARTBEAT_EXCHANGE_NAME": "hb_ex"}, clear=True):
+        with patch.dict(os.environ, {"HEARTBEAT_TARGETS": "watchdog_0:9000"}, clear=True):
             with self.assertRaises(KeyError):
                 self.worker._start_heartbeat()
+
+    def test_visit_batch_calls_maybe_send_between_articles(self):
+        from common.message_protocol.msgtype import BatchMessageType
+
+        self.worker.heartbeat_sender = MagicMock()
+        self.worker.eof_coordinator = MagicMock()
+        self.worker.eof_coordinator.already_processed.return_value = False
+        self.worker._flush_pending = MagicMock()
+        self.worker.process_data = MagicMock()
+
+        batch_msg = BatchMessageType([["a1"], ["a2"], ["a3"]], from_client_id=1, batch_id=1)
+        self.worker.visit_batch(batch_msg)
+
+        self.assertEqual(self.worker.process_data.call_count, 3)
+        self.assertEqual(self.worker.heartbeat_sender.maybe_send.call_count, 3)

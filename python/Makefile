@@ -9,7 +9,8 @@ up:
 
 down:
 	docker compose -f docker-compose.yaml stop -t 5
-	docker compose -f docker-compose.yaml down
+	docker compose -f docker-compose.yaml down -v --remove-orphans
+	@if [ -d state ]; then rm -rf state 2>/dev/null || docker run --rm -v "$(PWD)/state:/state" alpine sh -c "rm -rf /state/* && chmod 777 /state" && rm -rf state; fi
 .PHONY: down
 
 logs:

@@ -178,3 +178,6 @@ def fnv1a_32(data: bytes) -> int:
 
 def seq_replica_index(client_id, seq, replicas):
     return fnv1a_32(f"{client_id}:{seq}".encode("utf-8")) % replicas
+
+def client_replica_index(client_id, replicas):
+    return fnv1a_32(str(client_id).encode("utf-8")) % replicas

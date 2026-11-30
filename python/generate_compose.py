@@ -564,10 +564,12 @@ def generate_average_filters(count, tokenizer_replicas, sum_join_amount):
     return "\n\n".join(blocks)
 
 
-def generate_watchdogs(count, watchlist):
+def generate_watchdogs(count, watchlist, udp_port=9000, log_heartbeats=False):
     if count <= 0:
         return ""
     watchlist_str = ",".join(watchlist)
+    targets_str = ",".join(f"watchdog_{j}:{udp_port}" for j in range(count))
+    log_env = "\n    - HEARTBEAT_LOG_INTERVALS=1" if log_heartbeats else ""
     blocks = []
     for i in range(count):
         blocks.append(f"""  watchdog_{i}:
@@ -585,18 +587,21 @@ def generate_watchdogs(count, watchlist):
     - REPLICA_ID={i}
     - TOTAL_WATCHDOGS={count}
     - HEARTBEAT_INTERVAL=1.0
-    - HEARTBEAT_TIMEOUT=15.0
-    - INITIAL_GRACE_PERIOD=15.0
-    - REVIVE_GRACE_PERIOD=20.0
+    - HEARTBEAT_TIMEOUT=5.0
+    - INITIAL_GRACE_PERIOD=5.0
+    - REVIVE_GRACE_PERIOD=5.0
     - ELECTION_TIMEOUT=2.0
-    - HEARTBEAT_EXCHANGE_NAME=heartbeat_exchange
+    - HEARTBEAT_TARGETS={targets_str}
+    - HEARTBEAT_UDP_PORT={udp_port}{log_env}
     - WATCHDOG_EXCHANGE_NAME=watchdog_exchange
     - WATCHLIST={watchlist_str}
     - PYTHONUNBUFFERED=1""")
     return "\n\n".join(blocks)
 
 
-def inject_worker_heartbeat_env(service_block, interval=1.0, exchange="heartbeat_exchange"):
+def inject_worker_heartbeat_env(service_block, targets_str, interval=1.0, log_heartbeats=False):
+    if not targets_str:
+        return service_block
     lines = service_block.splitlines()
     result = []
     current_container = None
@@ -607,8 +612,10 @@ def inject_worker_heartbeat_env(service_block, interval=1.0, exchange="heartbeat
         result.append(line)
         if stripped == "environment:" and current_container:
             result.append(f"    - SERVICE_NAME={current_container}")
-            result.append(f"    - HEARTBEAT_EXCHANGE_NAME={exchange}")
+            result.append(f"    - HEARTBEAT_TARGETS={targets_str}")
             result.append(f"    - HEARTBEAT_INTERVAL={interval}")
+            if log_heartbeats:
+                result.append("    - HEARTBEAT_LOG_INTERVALS=1")
     return "\n".join(result)
 
 
@@ -637,7 +644,7 @@ def inject_result_affinity_env(service_block, dispatcher_count):
     return "\n".join(result)
 
 
-def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count=1, input_files=None, input_file=None, watchdog_count=3):
+def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count=1, input_files=None, input_file=None, watchdog_count=3, log_heartbeats=False):
     inputs = input_files if input_files is not None else (input_file or "/datasets")
     needed_nodes = set()
     for q in wanted_queries:
@@ -706,6 +713,11 @@ def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count
     if "AVERAGE_FILTER" in needed_nodes:
         services.append(generate_average_filters(replicas["AVERAGE_FILTER"], replicas["TOKENIZER"], replicas["SUM_JOIN"]))
 
+    # Inyectamos monitoreo de heartbeats UDP en gateway y todos los workers (excluimos client y rabbitmq)
+    heartbeat_targets = ",".join(f"watchdog_{i}:9000" for i in range(watchdog_count))
+    if heartbeat_targets:
+        services[1] = inject_worker_heartbeat_env(services[1], heartbeat_targets, log_heartbeats=log_heartbeats)
+        services[3:] = [inject_worker_heartbeat_env(s, heartbeat_targets, log_heartbeats=log_heartbeats) for s in services[3:]]
     # Inyectamos monitoreo de heartbeats en gateway y todos los workers (excluimos client y rabbitmq)
     services[1] = inject_worker_heartbeat_env(services[1])
     services[3:] = [inject_worker_heartbeat_env(s) for s in services[3:]]
@@ -714,7 +726,7 @@ def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count
         for s in services[3:]
     ]
 
-    watchdogs_block = generate_watchdogs(watchdog_count, worker_containers)
+    watchdogs_block = generate_watchdogs(watchdog_count, worker_containers, log_heartbeats=log_heartbeats)
     if watchdogs_block:
         services.append(watchdogs_block)
 
@@ -821,6 +833,11 @@ def main():
         "-y", "--yes",
         action="store_true",
         help="Aceptar valores por defecto (1 réplica) para nodos no especificados sin preguntar."
+    )
+    parser.add_argument(
+        "--log-heartbeats",
+        action="store_true",
+        help="Habilita HEARTBEAT_LOG_INTERVALS=1 en los nodos para loguear los tiempos entre envíos de heartbeats."
     )
 
     args = parser.parse_args()
@@ -941,6 +958,7 @@ def main():
         client_count=client_count,
         input_files=input_files,
         watchdog_count=watchdog_count,
+        log_heartbeats=args.log_heartbeats,
     )
 
     # Determinar ruta destino

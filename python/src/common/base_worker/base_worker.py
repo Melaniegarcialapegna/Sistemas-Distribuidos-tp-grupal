@@ -39,15 +39,16 @@ class BaseWorker(ABC):
             return
 
         self.heartbeat_sender = HeartbeatSender(
-            middleware_handler=self.input_handler,
+            targets=hb_config.targets,
             service_name=hb_config.service_name,
-            exchange_name=hb_config.exchange_name,
             interval=hb_config.interval,
+            middleware_handler=self.input_handler,
+            log_intervals=hb_config.log_intervals,
         )
         self.heartbeat_sender.start()
         logging.info(
-            f"[{hb_config.service_name}] HeartbeatSender started on exchange "
-            f"'{hb_config.exchange_name}' (interval={hb_config.interval}s)"
+            f"[{hb_config.service_name}] HeartbeatSender started via UDP to "
+            f"{hb_config.targets} (interval={hb_config.interval}s)"
         )
 
     def start(self):
@@ -142,8 +143,8 @@ class BaseWorker(ABC):
         try:
             for payload in batch_message.payload:
                 self.process_data(client_id, payload)
-            if self.heartbeat_sender is not None:
-                self.heartbeat_sender.maybe_send()
+                if self.heartbeat_sender is not None:
+                    self.heartbeat_sender.maybe_send()
             self._flush_pending(client_id)
         except Exception:
             self.outgoing_batches.pop(client_id, None) #descarto lo emitido a medias

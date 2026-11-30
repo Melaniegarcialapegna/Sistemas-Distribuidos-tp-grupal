@@ -1,10 +1,11 @@
 import logging
 import os
 import signal
+import socket
 import sys
 import threading
 import time
-from typing import Any, Callable, List, Optional
+from typing import Any, Callable, List, Optional, Tuple
 
 from common import middleware
 from common.heartbeat import HeartbeatSender
@@ -38,10 +39,12 @@ class Watchdog:
         replica_id: int,
         total_watchdogs: int,
         election_timeout: float,
-        heartbeat_exchange_name: str,
         watchdog_exchange_name: str,
         initial_grace_period: float,
         revive_grace_period: float,
+        heartbeat_targets: Optional[List[Tuple[str, int]]] = None,
+        heartbeat_udp_port: int = 9000,
+        log_heartbeat_intervals: bool = False,
         middleware_handler: Optional[MiddlewareHandler] = None,
         docker_client: Optional[Any] = None,
         heartbeat_sender: Optional[HeartbeatSender] = None,
@@ -52,7 +55,8 @@ class Watchdog:
         self.replica_id = int(replica_id)
         self.total_watchdogs = int(total_watchdogs)
         self.election_timeout = float(election_timeout)
-        self.heartbeat_exchange_name = heartbeat_exchange_name
+        self.heartbeat_targets: List[Tuple[str, int]] = list(heartbeat_targets or [])
+        self.heartbeat_udp_port = int(heartbeat_udp_port)
         self.watchdog_exchange_name = watchdog_exchange_name
         self.initial_grace_period = float(initial_grace_period)
         self.revive_grace_period = float(revive_grace_period)
@@ -77,6 +81,10 @@ class Watchdog:
             service: now + self.initial_grace_period for service in self.watchlist
         }
 
+        self._hb_lock = threading.Lock()
+        self._udp_sock: Optional[socket.socket] = None
+        self._udp_thread: Optional[threading.Thread] = None
+
         self._reviving_lock = threading.Lock()
         self._reviving_threads: dict[str, threading.Thread] = {}
 
@@ -92,15 +100,16 @@ class Watchdog:
             docker_client if docker_client is not None else self._init_docker_client()
         )
 
-        # Emisor de Heartbeats propio del Watchdog
+        # Emisor de Heartbeats propio del Watchdog (por UDP vía call_later de Pika)
         self.heartbeat_sender = (
             heartbeat_sender
             if heartbeat_sender is not None
             else HeartbeatSender(
-                middleware_handler=self.rabbit_handler,
+                targets=self.heartbeat_targets,
                 service_name=f"watchdog_{self.replica_id}",
-                exchange_name=self.heartbeat_exchange_name,
                 interval=self.heartbeat_interval,
+                middleware_handler=self.rabbit_handler,
+                log_intervals=log_heartbeat_intervals,
             )
         )
 
@@ -149,19 +158,11 @@ class Watchdog:
             f"Cluster size: {self.total_watchdogs}. Monitoring: {self.watchlist}"
         )
 
-        # 1. Iniciar la emisión periódica de heartbeats de este watchdog
+        # 1. Iniciar la emisión periódica de heartbeats UDP de este watchdog
         self.heartbeat_sender.start()
 
-        # 2. Suscribirse a los heartbeats de todos los nodos (exchange fanout)
-        hb_queue = f"watchdog_hb_{self.replica_id}"
-        self.rabbit_handler.subscribe_to_exchange(
-            exchange_name=self.heartbeat_exchange_name,
-            routing_keys=[""],
-            callback=self._handle_heartbeat,
-            exchange_type="fanout",
-            queue_name=hb_queue,
-            exclusive=True,
-        )
+        # 2. Iniciar hilo receptor de heartbeats por UDP
+        self._start_udp_receiver()
 
         # 3. Suscribirse al exchange direct de control entre Watchdogs
         # Recibe mensajes punto a punto (watchdog_{id}) y broadcasts (watchdog_broadcast)
@@ -190,6 +191,33 @@ class Watchdog:
         finally:
             self.stop()
 
+    def _start_udp_receiver(self) -> None:
+        """Abre el socket UDP y lanza el hilo dedicado a recibir heartbeats."""
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("0.0.0.0", self.heartbeat_udp_port))
+        self._udp_sock = sock
+
+        def _udp_loop():
+            while not self._stopping:
+                try:
+                    data, _ = sock.recvfrom(4096)
+                except OSError:
+                    break
+                if not data or self._stopping:
+                    break
+                self._handle_heartbeat(data)
+
+        self._udp_thread = threading.Thread(
+            target=_udp_loop,
+            name=f"watchdog-udp-{self.replica_id}",
+            daemon=True,
+        )
+        self._udp_thread.start()
+        logger.info(
+            f"[{self.replica_id}] UDP heartbeat receiver listening on 0.0.0.0:{self.heartbeat_udp_port}"
+        )
+
     def stop(self) -> None:
         """Detiene el Watchdog y cierra conexiones."""
         if self._stopping:
@@ -206,6 +234,19 @@ class Watchdog:
             self.rabbit_handler.close()
         except Exception as e:
             logger.debug(f"[{self.replica_id}] Error closing rabbit handler: {e}")
+        if self._udp_sock is not None:
+            try:
+                self._udp_sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                self._udp_sock.close()
+            except OSError:
+                pass
+            self._udp_sock = None
+        if self._udp_thread is not None:
+            self._udp_thread.join(timeout=2.0)
+            self._udp_thread = None
         self._join_revive_threads()
 
     def _join_revive_threads(self, timeout: Optional[float] = None) -> None:
@@ -450,7 +491,8 @@ class Watchdog:
         """Procesa un HeartbeatMessageType recibido actualizando el timestamp local."""
         service = heartbeat_message.service_name
         if service:
-            self.received_heartbeats[service] = time.time()
+            with self._hb_lock:
+                self.received_heartbeats[service] = time.time()
             logger.debug(f"[{self.replica_id}] Heartbeat received from '{service}'")
 
     def _check_timeouts(self) -> None:
@@ -459,8 +501,11 @@ class Watchdog:
             return
 
         now = time.time()
+        with self._hb_lock:
+            snapshot = {service: self.received_heartbeats.get(service, 0) for service in self.watchlist}
+
         for service in self.watchlist:
-            last_seen = self.received_heartbeats.get(service, 0)
+            last_seen = snapshot.get(service, 0)
             elapsed = now - last_seen
 
             if elapsed > self.heartbeat_timeout:
@@ -471,7 +516,8 @@ class Watchdog:
                         f"silent for {elapsed:.2f}s > {self.heartbeat_timeout}s. Triggering election!"
                     )
                     # Otorgamos gracia para no disparar elecciones en cada tick
-                    self.received_heartbeats[service] = now + self.revive_grace_period
+                    with self._hb_lock:
+                        self.received_heartbeats[service] = now + self.revive_grace_period
                     self.start_election()
 
                 # Caso B: Se cayó un worker o un watchdog no-líder
@@ -483,7 +529,8 @@ class Watchdog:
                     )
                     self._revive_service(service)
                     # Tambien otorgamos gracia para no disparar revivals constantemente
-                    self.received_heartbeats[service] = now + self.revive_grace_period
+                    with self._hb_lock:
+                        self.received_heartbeats[service] = now + self.revive_grace_period
                 else:
                     logger.debug(
                         f"[{self.replica_id}] TIMEOUT: Service '{service}' "
@@ -506,11 +553,18 @@ class Watchdog:
                 return
 
             def _do_revive():
+                t0 = time.monotonic()
                 try:
                     action()
-                    logger.info(f"[{self.replica_id}] Container '{service}' {action_name} completed.")
+                    elapsed = time.monotonic() - t0
+                    logger.info(
+                        f"[{self.replica_id}] Container '{service}' {action_name} completed in {elapsed:.2f}s."
+                    )
                 except Exception as e:
-                    logger.error(f"[{self.replica_id}] Failed to {action_name} container '{service}': {e}")
+                    elapsed = time.monotonic() - t0
+                    logger.error(
+                        f"[{self.replica_id}] Failed to {action_name} container '{service}' after {elapsed:.2f}s: {e}"
+                    )
                 finally:
                     with self._reviving_lock:
                         self._reviving_threads.pop(service, None)
@@ -547,9 +601,11 @@ if __name__ == "__main__":
         replica_id=config.service.replica_id,
         total_watchdogs=config.total_watchdogs,
         election_timeout=config.election_timeout,
-        heartbeat_exchange_name=config.heartbeat.exchange_name,
         watchdog_exchange_name=config.watchdog_exchange_name,
         initial_grace_period=config.initial_grace_period,
         revive_grace_period=config.revive_grace_period,
+        heartbeat_targets=config.heartbeat.targets,
+        heartbeat_udp_port=config.heartbeat_udp_port,
+        log_heartbeat_intervals=config.heartbeat.log_intervals,
     )
     watchdog.start()

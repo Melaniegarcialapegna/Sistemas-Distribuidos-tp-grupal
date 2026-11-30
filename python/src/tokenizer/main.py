@@ -32,7 +32,7 @@ class TokenizerWorker(BaseWorker):
     def process_data(self, client_id, message):
         # Base worker llama a este metodo sobre cada articulo dentro del batch
         # message es una lista con los parametros necesarios para esta etapa del articulo
-        year, url, abstract, in_language = message
+        year, url, abstract, in_language, article_id = message
         filtered_abstract = self._extract_non_stopwords_from_abstract(abstract)
         length = len(filtered_abstract)
         if year <= YEAR_FILTER:
@@ -40,7 +40,7 @@ class TokenizerWorker(BaseWorker):
         else:
             self.emit(client_id,self.q5_recent_queue,[url,length]) 
         if filtered_abstract:
-            self.emit(client_id, self.repeated_filter_output_queue, [filtered_abstract, in_language])
+            self.emit(client_id, self.repeated_filter_output_queue, [filtered_abstract, in_language, article_id])
 
     def _extract_non_stopwords_from_abstract(self, abstract):
         if not isinstance(abstract, str):

@@ -1,5 +1,6 @@
 import os
 import sys
+import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -43,6 +44,8 @@ class TestWordCounterWorker(unittest.TestCase):
         self.mock_output_handler = MagicMock()
         self.mock_input_handler = MagicMock()
         mock_handler_cls.side_effect = [self.mock_output_handler, self.mock_input_handler]
+        self.state_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.state_dir.cleanup)
 
         self.worker = WordCounterWorker(
             batch_size=10,
@@ -56,6 +59,8 @@ class TestWordCounterWorker(unittest.TestCase):
             top_size=3,
             previous_stage_replicas=1,
             next_stage_replicas=2,
+            state_dir=self.state_dir.name,
+            snapshot_every=100,
         )
 
     def test_init_configures_queues_and_exchanges(self):
@@ -69,6 +74,20 @@ class TestWordCounterWorker(unittest.TestCase):
         self.mock_input_handler.subscribe_to_exchange.assert_called_once_with(
             "words_ex", ["words_0"], callback=self.worker._handle_message
         )
+
+    def test_process_data_ignores_duplicate_word_from_same_article(self):
+        message = ["apple", "en", "article-1"]
+
+        with patch.object(self.worker, "emit") as mock_emit:
+            self.worker.process_data(client_id=1, message=message)
+            self.worker.process_data(client_id=1, message=message)
+
+        word_count, sent, article_ids = self.worker.data[1]["apple"]
+        self.assertEqual(word_count.eng_count, 1)
+        self.assertEqual(word_count.fre_count, 0)
+        self.assertFalse(sent)
+        self.assertEqual(article_ids, {"article-1"})
+        mock_emit.assert_not_called()
 
     def test_process_data_accumulates_counts_without_intersection(self):
         with patch.object(self.worker, "emit") as mock_emit:

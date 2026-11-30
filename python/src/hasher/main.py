@@ -26,11 +26,11 @@ class HasherWorker(BaseWorker):
     def process_data(self, client_id, message):
         # Base worker llama a este metodo sobre cada articulo dentro del batch
         # message es una lista con los parametros necesarios para esta etapa del articulo
-        words, in_language = message
+        words, in_language, article_id = message
         for word in words:
             index = fnv1a_32(word.encode("utf-8")) % self.next_stage_replicas
             routing_key = f"{self.output_routing_key_prefix}_{index}"
-            self.emit(client_id, self.output_exchange_name, [word, in_language], routing_keys=[routing_key])
+            self.emit(client_id, self.output_exchange_name, [word, in_language, article_id], routing_keys=[routing_key])
 
 def main():
     logging.basicConfig(level=logging.INFO)

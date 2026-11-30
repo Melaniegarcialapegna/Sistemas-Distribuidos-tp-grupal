@@ -7,7 +7,6 @@ services:
     depends_on:
     - gateway
     - article_splitter_0
-    - article_splitter_1
     - year_filter_0
     - language_filter_0
     - biography_filter_0
@@ -81,28 +80,11 @@ services:
       rabbitmq:
         condition: service_healthy
     environment:
+    - SERVICE_NAME=article_splitter_0
+    - HEARTBEAT_EXCHANGE_NAME=heartbeat_exchange
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=0
-    - INPUT_QUEUE_NAME=raw_articles_queue
-    - YEAR_OUTPUT_QUEUE_NAME=year_filter_queue
-    - TOKENIZER_OUTPUT_QUEUE_NAME=tokenizer_queue
-    - CONTROL_EXCHANGE_NAME=article_splitter_control
-    - CONTROL_ROUTING_KEY=
-    - RABBITMQ_HOST=rabbitmq
-    - PREVIOUS_STAGE_REPLICAS=1
-    - PYTHONUNBUFFERED=1
-
-  article_splitter_1:
-    build:
-      context: ./src/
-      dockerfile: article_splitter/Dockerfile
-    container_name: article_splitter_1
-    depends_on:
-      rabbitmq:
-        condition: service_healthy
-    environment:
-    - BATCH_SIZE=100
-    - REPLICA_ID=1
     - INPUT_QUEUE_NAME=raw_articles_queue
     - YEAR_OUTPUT_QUEUE_NAME=year_filter_queue
     - TOKENIZER_OUTPUT_QUEUE_NAME=tokenizer_queue
@@ -120,11 +102,12 @@ services:
     depends_on:
       article_splitter_0:
         condition: service_started
-      article_splitter_1:
-        condition: service_started
       language_filter_0:
         condition: service_started
     environment:
+    - SERVICE_NAME=year_filter_0
+    - HEARTBEAT_EXCHANGE_NAME=heartbeat_exchange
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=0
     - INPUT_QUEUE_NAME=year_filter_queue
@@ -135,7 +118,7 @@ services:
     - CONTROL_EXCHANGE_NAME=year_filter_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=rabbitmq
-    - PREVIOUS_STAGE_REPLICAS=2
+    - PREVIOUS_STAGE_REPLICAS=1
     - PYTHONUNBUFFERED=1
 
   language_filter_0:
@@ -147,6 +130,9 @@ services:
       rabbitmq:
         condition: service_healthy
     environment:
+    - SERVICE_NAME=language_filter_0
+    - HEARTBEAT_EXCHANGE_NAME=heartbeat_exchange
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=0
     - INPUT_EXCHANGE_NAME=article_language_exchange
@@ -169,6 +155,9 @@ services:
       image_downloader_0:
         condition: service_started
     environment:
+    - SERVICE_NAME=biography_filter_0
+    - HEARTBEAT_EXCHANGE_NAME=heartbeat_exchange
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=0
     - INPUT_QUEUE_NAME=article_sections_queue
@@ -190,6 +179,9 @@ services:
       rabbitmq:
         condition: service_healthy
     environment:
+    - SERVICE_NAME=image_downloader_0
+    - HEARTBEAT_EXCHANGE_NAME=heartbeat_exchange
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=0
     - INPUT_EXCHANGE_NAME=image_exchange
@@ -211,9 +203,10 @@ services:
         condition: service_healthy
       article_splitter_0:
         condition: service_started
-      article_splitter_1:
-        condition: service_started
     environment:
+    - SERVICE_NAME=tokenizer_0
+    - HEARTBEAT_EXCHANGE_NAME=heartbeat_exchange
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=0
     - INPUT_QUEUE_NAME=tokenizer_queue
@@ -223,7 +216,7 @@ services:
     - CONTROL_EXCHANGE_NAME=tokenizer_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=rabbitmq
-    - PREVIOUS_STAGE_REPLICAS=2
+    - PREVIOUS_STAGE_REPLICAS=1
     - PYTHONUNBUFFERED=1
 
   unique_words_filter_0:
@@ -234,6 +227,9 @@ services:
     depends_on:
     - tokenizer_0
     environment:
+    - SERVICE_NAME=unique_words_filter_0
+    - HEARTBEAT_EXCHANGE_NAME=heartbeat_exchange
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=0
     - INPUT_QUEUE_NAME=words_without_stopwords_queue
@@ -252,6 +248,9 @@ services:
     depends_on:
     - unique_words_filter_0
     environment:
+    - SERVICE_NAME=hasher_0
+    - HEARTBEAT_EXCHANGE_NAME=heartbeat_exchange
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=0
     - INPUT_QUEUE_NAME=unique_words_queue
@@ -272,6 +271,9 @@ services:
     depends_on:
     - hasher_0
     environment:
+    - SERVICE_NAME=word_counter_0
+    - HEARTBEAT_EXCHANGE_NAME=heartbeat_exchange
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=0
     - INPUT_EXCHANGE_NAME=affinity_words_exchange
@@ -285,6 +287,9 @@ services:
     - PREVIOUS_STAGE_REPLICAS=1
     - NEXT_STAGE_REPLICAS=1
     - PYTHONUNBUFFERED=1
+    - PYTHONUNBUFFERED=1
+    volumes:
+    - ./state:/data/state
 
   join_top_20_0:
     build:
@@ -294,6 +299,9 @@ services:
     depends_on:
     - word_counter_0
     environment:
+    - SERVICE_NAME=join_top_20_0
+    - HEARTBEAT_EXCHANGE_NAME=heartbeat_exchange
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=0
     - INPUT_EXCHANGE_NAME=client_affinity_exchange
@@ -304,6 +312,8 @@ services:
     - RABBITMQ_HOST=rabbitmq
     - PREVIOUS_STAGE_REPLICAS=1
     - PYTHONUNBUFFERED=1
+    volumes:
+      - ./state:/data/state
 
   sum_0:
     build:
@@ -316,6 +326,9 @@ services:
       sum_join_0:
         condition: service_started
     environment:
+    - SERVICE_NAME=sum_0
+    - HEARTBEAT_EXCHANGE_NAME=heartbeat_exchange
+    - HEARTBEAT_INTERVAL=1.0
     - RABBITMQ_HOST=rabbitmq
     - REPLICA_ID=0
     - PREVIOUS_STAGE_REPLICAS=1
@@ -326,6 +339,8 @@ services:
     - SUM_JOIN_AMOUNT=1
     - BATCH_SIZE=100
     - PYTHONUNBUFFERED=1
+    volumes:
+        - ./state:/data/state
 
   sum_join_0:
     build:
@@ -338,6 +353,9 @@ services:
       average_filter_0:
         condition: service_started
     environment:
+    - SERVICE_NAME=sum_join_0
+    - HEARTBEAT_EXCHANGE_NAME=heartbeat_exchange
+    - HEARTBEAT_INTERVAL=1.0
     - RABBITMQ_HOST=rabbitmq
     - REPLICA_ID=0
     - PREVIOUS_STAGE_REPLICAS=1
@@ -346,6 +364,8 @@ services:
     - AVERAGE_FILTER_AMOUNT=1
     - BATCH_SIZE=10
     - PYTHONUNBUFFERED=1
+    volumes:
+      - ./state:/data/state
 
   average_filter_0:
     build:
@@ -356,6 +376,9 @@ services:
       rabbitmq:
         condition: service_healthy
     environment:
+    - SERVICE_NAME=average_filter_0
+    - HEARTBEAT_EXCHANGE_NAME=heartbeat_exchange
+    - HEARTBEAT_INTERVAL=1.0
     - RABBITMQ_HOST=rabbitmq
     - BATCH_SIZE=10
     - REPLICA_ID=0
@@ -366,4 +389,28 @@ services:
     - TOKENIZER_REPLICAS=1
     - SUM_JOIN_AMOUNT=1
     - STORE_PATH=/tmp/average_filter_store
+    - PYTHONUNBUFFERED=1
+
+  watchdog_0:
+    build:
+      context: ./src/
+      dockerfile: watchdog/Dockerfile
+    container_name: watchdog_0
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    volumes:
+    - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+    - RABBITMQ_HOST=rabbitmq
+    - REPLICA_ID=0
+    - TOTAL_WATCHDOGS=1
+    - HEARTBEAT_INTERVAL=1.0
+    - HEARTBEAT_TIMEOUT=5.0
+    - INITIAL_GRACE_PERIOD=10.0
+    - REVIVE_GRACE_PERIOD=10.0
+    - ELECTION_TIMEOUT=2.0
+    - HEARTBEAT_EXCHANGE_NAME=heartbeat_exchange
+    - WATCHDOG_EXCHANGE_NAME=watchdog_exchange
+    - WATCHLIST=article_splitter_0,year_filter_0,language_filter_0,biography_filter_0,image_downloader_0,tokenizer_0,unique_words_filter_0,hasher_0,word_counter_0,join_top_20_0,sum_0,sum_join_0,average_filter_0
     - PYTHONUNBUFFERED=1

@@ -42,6 +42,7 @@ class WordCounterWorker(StatefulWorker):
         self.result_query_id = Query.Q3
         self.data = {}  # Diccionario para almacenar los datos por cliente_id {client_id: {word: [word_count, sent, set(article_id)]}}
         self._pending_deltas = {} # {client_id: {word: {"eng": int, "fre": int, "sent": bool}}}
+        self.replica_id = replica_id
 
     def _accumulate_word(self, client_id, word, in_language, article_id):
         word_item = WordItem.create_in_language_word_count(word, in_language)
@@ -72,7 +73,12 @@ class WordCounterWorker(StatefulWorker):
         client_id_bytes = client_id.to_bytes((client_id.bit_length() + 7) // 8 or 1, "big")
         routing_key = f"{self.top_exchange_rk_prefix}_{fnv1a_32(client_id_bytes) % self.next_stage_replicas}" # Calculamos el routing key para enviar al top_queue
 
-        self.emit(client_id, self.top_exchange_name, [sorted_counts], routing_keys=[routing_key]) # Enviamos los top k al top_queue
+        self.emit(
+            client_id,
+            self.top_exchange_name,
+            [sorted_counts, str(self.replica_id)],
+            routing_keys=[routing_key],
+        )
 
         self._flush_all(client_id)
         self.update_state(client_id, "done", {"op": "client_done", "client_id": client_id})
@@ -101,6 +107,7 @@ class WordCounterWorker(StatefulWorker):
         client_id = delta["client_id"]
         if op == "client_done":
             self.data.pop(client_id, None)
+            self._pending_deltas.pop(client_id, None)
         elif op == "batch_update":
             client_data = self.data.setdefault(client_id, {})
             for word, (eng_delta, fre_delta, sent, articles) in delta["words"].items():

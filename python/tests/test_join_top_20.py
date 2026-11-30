@@ -1,5 +1,6 @@
 import os
 import sys
+import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -42,6 +43,8 @@ class TestJoinTop20Worker(unittest.TestCase):
         self.mock_output_handler = MagicMock()
         self.mock_input_handler = MagicMock()
         mock_handler_cls.side_effect = [self.mock_output_handler, self.mock_input_handler]
+        self.state_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.state_dir.cleanup)
 
         self.worker = JoinTop20Worker(
             batch_size=10,
@@ -52,7 +55,11 @@ class TestJoinTop20Worker(unittest.TestCase):
             results_queue_name="final_top_20_queue",
             top_size=3,
             previous_stage_replicas=2,
+            state_dir=self.state_dir.name,
+            snapshot_every=100,
         )
+        self.worker.recover_state()
+        self.addCleanup(self.worker.state_manager.close)
 
     def test_init_configures_queues_and_handlers(self):
         self.mock_output_handler.declare_queue.assert_called_once_with("final_top_20_queue")
@@ -67,7 +74,7 @@ class TestJoinTop20Worker(unittest.TestCase):
             WordItem("apple", 10, 0),
             WordItem("banana", 5, 0),
         ]]
-        self.worker.process_data(client_id=1, message=batch1)
+        self.worker.process_data(client_id=1, message=[batch1[0], "counter-0"])
         self.assertEqual([w.word for w in self.worker.data[1]], ["apple", "banana"])
 
         # Segundo lote parcial de otra réplica
@@ -76,12 +83,48 @@ class TestJoinTop20Worker(unittest.TestCase):
             WordItem("date", 8, 0),
             WordItem("elderberry", 1, 0),
         ]]
-        self.worker.process_data(client_id=1, message=batch2)
+        self.worker.process_data(client_id=1, message=[batch2[0], "counter-1"])
 
         # Con top_size = 3, debe conservar cherry (15), apple (10), date (8)
         self.assertEqual(len(self.worker.data[1]), 3)
         self.assertEqual([w.word for w in self.worker.data[1]], ["cherry", "apple", "date"])
         self.assertEqual([w.total_count() for w in self.worker.data[1]], [15, 10, 8])
+        self.assertEqual(self.worker.seen_replicas[1], {"counter-0", "counter-1"})
+
+    def test_duplicate_partial_from_same_replica_is_ignored(self):
+        first_top = [WordItem("apple", 10, 0)]
+        self.worker.process_data(1, [first_top, "counter-0"])
+        self.worker.process_data(1, [[WordItem("cherry", 15, 0)], "counter-0"])
+
+        self.assertEqual([word.word for word in self.worker.data[1]], ["apple"])
+        self.assertEqual(self.worker.seen_replicas[1], {"counter-0"})
+
+    def test_seen_replica_and_top_survive_state_manager_recovery(self):
+        self.worker.process_data(1, [[WordItem("apple", 10, 0)], "counter-0"])
+        delta = self.worker.build_batch_delta(1)
+        self.worker.update_state(1, 101, delta)
+        self.worker.state_manager.close()
+
+        with patch("common.middleware.RabbitMQHandler", side_effect=[MagicMock(), MagicMock()]):
+            recovered = JoinTop20Worker(
+                batch_size=10,
+                host="localhost",
+                input_exchange_name="top_ex",
+                input_exchange_prefix="top_rk",
+                replica_id="0",
+                results_queue_name="final_top_20_queue",
+                top_size=3,
+                previous_stage_replicas=2,
+                state_dir=self.state_dir.name,
+                snapshot_every=100,
+            )
+        recovered.recover_state()
+        self.addCleanup(recovered.state_manager.close)
+
+        recovered.process_data(1, [[WordItem("cherry", 15, 0)], "counter-0"])
+
+        self.assertEqual([word.word for word in recovered.data[1]], ["apple"])
+        self.assertEqual(recovered.seen_replicas[1], {"counter-0"})
 
     def test_on_barrier_emits_to_results_and_flushes(self):
         self.worker.data[1] = [

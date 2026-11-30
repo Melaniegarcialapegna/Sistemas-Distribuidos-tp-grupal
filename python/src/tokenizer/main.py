@@ -16,7 +16,7 @@ class TokenizerWorker(BaseWorker):
         self._create_output_queue(q5_sum_queue)
         self._create_output_queue(q5_average_filter_queue)
         self.repeated_filter_output_queue = repeated_filter_output_queue
-        self.q5_old_queue = q5_sum_queue # to Sum
+        self.q5_old_queue = q5_sum_queue # to SumHasher
         self.q5_recent_queue = q5_average_filter_queue # to Average filter
 
         self.eof_coordinator = QueueEofCoordinator(
@@ -36,7 +36,8 @@ class TokenizerWorker(BaseWorker):
         filtered_abstract = self._extract_non_stopwords_from_abstract(abstract)
         length = len(filtered_abstract)
         if year <= YEAR_FILTER:
-            self.emit(client_id,self.q5_old_queue,[length]) 
+            self.emit(client_id,self.q5_old_queue,[length, article_id]) 
+            self.emit(client_id,self.q5_old_queue,[length, article_id]) 
         else:
             self.emit(client_id,self.q5_recent_queue,[url,length]) 
         if filtered_abstract:

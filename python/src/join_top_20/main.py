@@ -131,14 +131,12 @@ class JoinTop20Worker(StatefulWorker):
         }
 
     @staticmethod
-    @staticmethod
     def _serialize_top(top):
         return [
             [item.word, item.eng_count, item.fre_count]
             for item in top
         ]
 
-    @staticmethod
     @staticmethod
     def _deserialize_top(top):
         return [

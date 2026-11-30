@@ -20,6 +20,8 @@ STATE_DIR = f"data/state/join_top_20/worker_{REPLICA_ID}"
 
 class JoinTop20Worker(StatefulWorker):
     def __init__(self, batch_size, host, input_exchange_name, input_exchange_prefix, replica_id, results_queue_name, top_size, previous_stage_replicas, state_dir, snapshot_every):
+        self.data = {}  # Diccionario para almacenar los datos por cliente_id {client_id: [current_top_20]}
+        self._pending_deltas = {} # {client_id: [current_top_20]}
         super().__init__(batch_size, host, state_dir, snapshot_every)
         self._create_output_queue(results_queue_name)
         self.results_queue_name = results_queue_name
@@ -32,8 +34,6 @@ class JoinTop20Worker(StatefulWorker):
         self._create_exchange_input_handler(input_exchange_name, routing_keys,replica_id)
         self.top_size = top_size
         self.result_query_id = Query.Q4
-        self.data = {}  # Diccionario para almacenar los datos por cliente_id {client_id: [current_top_20]}
-        self._pending_deltas = {} # {client_id: [current_top_20]}
 
     def process_data(self, client_id, message):
         # Base worker llama a este metodo sobre cada articulo dentro del batch
@@ -100,12 +100,14 @@ class JoinTop20Worker(StatefulWorker):
             "top": top,
         }
 
+    @staticmethod
     def _serialize_top(top):
         return [
             [item.word, item.eng_count, item.fre_count]
             for item in top
         ]
 
+    @staticmethod
     def _deserialize_top(top):
         return [
             WordItem(word, eng_count, fre_count)

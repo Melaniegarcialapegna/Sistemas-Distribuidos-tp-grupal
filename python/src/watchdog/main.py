@@ -2,6 +2,7 @@ import logging
 import os
 import signal
 import sys
+import threading
 import time
 from typing import Any, Callable, List, Optional
 
@@ -75,6 +76,9 @@ class Watchdog:
         self.received_heartbeats = {
             service: now + self.initial_grace_period for service in self.watchlist
         }
+
+        self._reviving_lock = threading.Lock()
+        self._reviving_threads: dict[str, threading.Thread] = {}
 
         # Middleware handler (inyectable para tests o instanciado por defecto)
         self.rabbit_handler = (
@@ -202,6 +206,14 @@ class Watchdog:
             self.rabbit_handler.close()
         except Exception as e:
             logger.debug(f"[{self.replica_id}] Error closing rabbit handler: {e}")
+        self._join_revive_threads()
+
+    def _join_revive_threads(self, timeout: Optional[float] = None) -> None:
+        """Espera a que finalicen los hilos de reinicio/arranque en curso."""
+        with self._reviving_lock:
+            threads = list(self._reviving_threads.values())
+        for thread in threads:
+            thread.join(timeout=timeout)
 
     # =========================================================================
     # Lógica del Algoritmo de Bully (Elección de Líder)
@@ -315,13 +327,13 @@ class Watchdog:
                 logger.info(
                     f"[{self.replica_id}] Higher node '{service}' status is '{status}'. Starting..."
                 )
-                container.start()
+                self._spawn_revive(service, lambda: container.start(), action_name="start")
                 self.received_heartbeats[service] = now + self.revive_grace_period
             elif timed_out:
                 logger.warning(
                     f"[{self.replica_id}] Higher node '{service}' is running but timed out. Restarting..."
                 )
-                container.restart()
+                self._spawn_revive(service, lambda: container.restart(), action_name="restart")
                 self.received_heartbeats[service] = now + self.revive_grace_period
             else:
                 logger.info(
@@ -482,20 +494,46 @@ class Watchdog:
         if not self._stopping:
             self.rabbit_handler.call_later(self.heartbeat_interval, self._check_timeouts)
 
+    def _spawn_revive(self, service: str, action: Callable[[], None], action_name: str = "revive") -> None:
+        """Ejecuta una acción de arranque/reinicio en un hilo separado evitando duplicados."""
+        if self._stopping:
+            return
+
+        with self._reviving_lock:
+            existing = self._reviving_threads.get(service)
+            if existing is not None and existing.is_alive():
+                logger.debug(f"[{self.replica_id}] {action_name} already in progress for '{service}'.")
+                return
+
+            def _do_revive():
+                try:
+                    action()
+                    logger.info(f"[{self.replica_id}] Container '{service}' {action_name} completed.")
+                except Exception as e:
+                    logger.error(f"[{self.replica_id}] Failed to {action_name} container '{service}': {e}")
+                finally:
+                    with self._reviving_lock:
+                        self._reviving_threads.pop(service, None)
+
+            t = threading.Thread(target=_do_revive, name=f"{action_name}-{service}", daemon=True)
+            self._reviving_threads[service] = t
+            t.start()
+
     def _revive_service(self, service: str) -> None:
-        """Reinicia el contenedor Docker asociado al servicio caído."""
+        """Reinicia el contenedor Docker asociado al servicio caído en un hilo separado."""
+        if self._stopping:
+            return
         if not self.docker_client:
             logger.error(
                 f"[{self.replica_id}] Cannot revive '{service}': Docker client unavailable."
             )
             return
 
-        try:
+        def _restart():
             container = self.docker_client.containers.get(service)
             container.restart()
-            logger.info(f"[{self.replica_id}] Container '{service}' revived successfully.")
-        except Exception as e:
-            logger.error(f"[{self.replica_id}] Failed to revive container '{service}': {e}")
+
+        self._spawn_revive(service, _restart, action_name="revive")
 
 
 if __name__ == "__main__":

@@ -81,7 +81,7 @@ class TestResultsDispatcher(unittest.TestCase):
         sm2 = StateManager(self.tmp_dir.name, 2)
         dispatcher2 = ResultsDispatcher(new_client_list, self.expected_eofs, sm2)
 
-        self.assertEqual(dispatcher2.eofs_received[7][Query.Q2], 1)
+        self.assertEqual(len(dispatcher2.eofs_received[7][Query.Q2]), 1)
         self.assertIn(Query.Q1, dispatcher2.queries_done[7])
         self.assertEqual(len(dispatcher2.pending_deliveries[7]), 2)
 

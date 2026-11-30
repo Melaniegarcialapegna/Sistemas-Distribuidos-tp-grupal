@@ -141,6 +141,8 @@ class BaseWorker(ABC):
         try:
             for payload in batch_message.payload:
                 self.process_data(client_id, payload)
+            if self.heartbeat_sender is not None:
+                self.heartbeat_sender.maybe_send()
             self._flush_pending(client_id)
         except Exception:
             self.outgoing_batches.pop(client_id, None) #descarto lo emitido a medias
@@ -163,7 +165,12 @@ class BaseWorker(ABC):
             self.flush_batch(client_id, queue_name)
             count = client_counts.get((queue_name, None), 0)
             if self.result_query_id is not None:
-                eof_payload = [self.result_query_id, str(self.eof_coordinator.replica_id)]
+                replica_id = (
+                    self.eof_coordinator.replica_id
+                    if self.eof_coordinator is not None
+                    else getattr(self, "replica_id", "default")
+                )
+                eof_payload = [self.result_query_id, str(replica_id)]
             elif queue_name in self.seq_destinations and total_batches is not None:
                 eof_payload = [total_batches]
             else:

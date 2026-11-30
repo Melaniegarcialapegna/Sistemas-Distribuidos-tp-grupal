@@ -19,7 +19,7 @@ TOP_SIZE = int(os.environ.get("TOP_SIZE", 20))
 PREVIOUS_STAGE_REPLICAS = int(os.environ.get("PREVIOUS_STAGE_REPLICAS", "1"))
 NEXT_STAGE_REPLICAS = int(os.environ.get("NEXT_STAGE_REPLICAS", "1"))
 SNAPSHOT_EVERY = int(os.environ.get("SNAPSHOT_EVERY", 1000))
-STATE_DIR = f"data/state/word_counter/worker_{REPLICA_ID}"
+STATE_DIR = os.environ.get("STATE_DIR", f"data/state/worker_{REPLICA_ID}")
 
 class WordCounterWorker(StatefulWorker):
     def __init__(self, batch_size, host, input_exchange_name, input_exchange_prefix, replica_id, results_queue_name, top_exchange_name, top_exchange_rk_prefix, top_size, previous_stage_replicas, next_stage_replicas, state_dir, snapshot_every):

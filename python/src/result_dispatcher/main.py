@@ -38,9 +38,10 @@ class ResultDispatcherService:
         signal.signal(signal.SIGTERM, self._on_signal)
         signal.signal(signal.SIGINT, self._on_signal)
 
-    def _publish(self, client_id, raw, final):
-        # payload = [bytes ya en el formato del cliente, 1 si es el ultimo QUERY_DONE del cliente (TLV no tiene bool)]
-        message = DataMessageType([raw, int(final)], client_id)
+    def _publish(self, client_id, raw, final, key):
+        # payload = [bytes ya en el formato del cliente, 1 si es el ultimo QUERY_DONE del cliente (TLV no tiene bool),
+        #            id del mensaje: el gateway lo usa para descartar reenvios]
+        message = DataMessageType([raw, int(final), key], client_id)
         self.output_handler.send(CLIENT_RESPONSES_QUEUE, TLVSerializer.serialize_message(message))
 
     def _on_message(self, message, ack, nack):

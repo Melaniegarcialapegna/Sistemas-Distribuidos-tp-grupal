@@ -22,6 +22,7 @@ CLIENT_RESPONSES_QUEUE = os.environ["CLIENT_RESPONSES_QUEUE"]
 PERSISTENCE_DIRECTORY = os.environ.get("PERSISTENCE_DIRECTORY", "data/state")
 CLIENT_ID_STATE_DIR = os.path.join(PERSISTENCE_DIRECTORY, "client_id")
 REQUESTS_STATE_DIR = os.path.join(PERSISTENCE_DIRECTORY, "requests")
+RESPONSES_STATE_DIR = os.path.join(PERSISTENCE_DIRECTORY, "responses")
 SNAPSHOT_EVERY = int(os.environ.get("SNAPSHOT_EVERY", "1000"))
 
 
@@ -89,7 +90,7 @@ def handle_client_request(client_socket, message_handler_inst, lock):
 
 def handle_client_response(client_list):
     responses_queue = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, CLIENT_RESPONSES_QUEUE)
-    forwarder = ResponseForwarder(client_list)
+    forwarder = ResponseForwarder(client_list, RESPONSES_STATE_DIR, SNAPSHOT_EVERY)
 
     def _forward_response(message, ack, nack):
         try:
@@ -103,6 +104,7 @@ def handle_client_response(client_list):
     except Exception as e:
         logging.exception(e)
     finally:
+        forwarder.close()
         responses_queue.close()
 
 

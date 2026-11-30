@@ -53,7 +53,10 @@ class ResultDispatcher:
             seen = self._seen.setdefault((client_id, query_id), set()) if query_id in self.dedup_queries else None
             if seen is not None and batch_id in seen:
                 continue
-            self._publish(client_id, external.encode_query_result_batch(query_id, rows), False)
+            raw = external.encode_query_result_batch(query_id, rows)
+            # Id con el que el gateway reconoce un reenvio: sale del batch de entrada, asi que si el dispatcher
+            # republica tras una caida el id es el mismo
+            self._publish(client_id, raw, False, f"b:{query_id}:{batch_id}")
             # Se anota DESPUES de entregar: si cae en el medio se reentrega (duplicado), nunca se pierde un batch
             if seen is not None:
                 seen.add(batch_id)
@@ -78,7 +81,7 @@ class ResultDispatcher:
         last = len(done) + 1 >= len(self.expected_eofs)
         # Primero se avisa y despues se anota: si cae en el medio se repite el aviso (el cliente tolera un
         # QUERY_DONE repetido), pero nunca se pierde.
-        self._publish(client_id, external.encode_query_done(query_id), last)
+        self._publish(client_id, external.encode_query_done(query_id), last, f"d:{query_id}")
         done.add(query_id)
         self._persist(client_id, f"done:{query_id}", {"op": "done", "client_id": client_id, "query_id": query_id})
         if last:

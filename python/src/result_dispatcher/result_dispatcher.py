@@ -1,0 +1,149 @@
+import logging
+from pathlib import Path
+
+from common.message_protocol import external
+from common.message_protocol.internal import TLVDeserializer
+from common.message_protocol.msgtype import BatchMessageType, EOFMessageType
+from common.persistence import StateManager
+
+
+class ResultDispatcher:
+    """
+    Dueño de los resultados de los clientes que le tocan (afinidad por cliente).
+    Recibe lo que publican los ultimos nodos de cada query y le deja al gateway los mensajes ya
+    serializados en el formato del cliente:
+
+    - Descarta batches duplicados por (cliente, query, batch_id): es lo que frena el duplicado que genera un nodo
+      final que cae justo despues de enviar. 
+    - Cuenta EOFs por replica distinta (un EOF reenviado no suma) y avisa QUERY_DONE una sola vez.
+    - El ultimo QUERY_DONE del cliente va marcado como final, asi el gateway se lo olvida.
+
+    state_dir sobrevive a una caida todo el estado (batches vistos, EOFs y QUERY_DONE) en un unico WAL: asi un duplicado que llega despues de reiniciar
+    tambien se descarta.
+    """
+
+    def __init__(self, expected_eofs, publish, dedup_queries=(), state_dir=None, snapshot_every=500):
+        self.expected_eofs = expected_eofs  # {query_id: |EOFs| (replicas del ultimo nodo) que hay que esperar}
+        self._publish = publish #quien entrega al gateway
+        self.dedup_queries = set(dedup_queries)
+        self._seen = {}        # {(client_id, query_id): {batch_id}}, solo para dedup_queries
+        self._eofs = {}        # {client_id: {query_id: {replica_id}}}
+        self._done = {}        # {client_id: {query_id}}
+        self._finished = set() # clientes que ya recibieron todo
+        self._wal = StateManager(Path(state_dir) / "results", snapshot_every) if state_dir else None
+
+    def handle(self, data):
+        message = TLVDeserializer.deserialize_message(data)
+        if message.from_client_id in self._finished:
+            return  # duplicado tardio de un cliente que ya termino
+        if isinstance(message, BatchMessageType):
+            self._on_batch(message)
+        elif isinstance(message, EOFMessageType):
+            replica_id = str(message.payload[1]) if len(message.payload) > 1 else None
+            self._on_eof(message.from_client_id, message.payload[0], replica_id)
+
+    def _on_batch(self, message):
+        client_id, batch_id = message.from_client_id, message.batch_id
+        rows_by_query = {}
+        for row in message.payload:
+            rows_by_query.setdefault(row[0], []).append(row[1:])
+        for query_id, rows in rows_by_query.items():
+            if query_id not in self.expected_eofs or query_id in self._done.get(client_id, ()):
+                continue
+            seen = self._seen.setdefault((client_id, query_id), set()) if query_id in self.dedup_queries else None
+            if seen is not None and batch_id in seen:
+                continue
+            raw = external.encode_query_result_batch(query_id, rows)
+            # Id con el que el gateway reconoce un reenvio: sale del batch de entrada, asi que si el dispatcher
+            # republica tras una caida el id es el mismo
+            self._publish(client_id, raw, False, f"b:{query_id}:{batch_id}")
+            # Se anota DESPUES de entregar: si cae en el medio se reentrega (duplicado), nunca se pierde un batch
+            if seen is not None:
+                seen.add(batch_id)
+                self._persist(client_id, f"seen:{query_id}:{batch_id}",
+                              {"op": "seen", "client_id": client_id, "query_id": query_id, "batch_id": batch_id})
+
+    def _on_eof(self, client_id, query_id, replica_id):
+        if query_id not in self.expected_eofs:
+            return
+        done = self._done.setdefault(client_id, set())
+        if query_id in done:
+            return
+        received = self._eofs.setdefault(client_id, {}).setdefault(query_id, set())
+        if replica_id is None:
+            replica_id = f"anon-{len(received)}"
+        if replica_id not in received:
+            received.add(replica_id)
+            self._persist(client_id, f"eof:{query_id}:{replica_id}",
+                          {"op": "eof", "client_id": client_id, "query_id": query_id, "replica_id": replica_id})
+        if len(received) < self.expected_eofs[query_id]:
+            return
+        last = len(done) + 1 >= len(self.expected_eofs)
+        # Primero se avisa y despues se anota: si cae en el medio se repite el aviso (el cliente tolera un
+        # QUERY_DONE repetido), pero nunca se pierde.
+        self._publish(client_id, external.encode_query_done(query_id), last, f"d:{query_id}")
+        done.add(query_id)
+        self._persist(client_id, f"done:{query_id}", {"op": "done", "client_id": client_id, "query_id": query_id})
+        if last:
+            self._finish(client_id)
+            logging.info(f"Client {client_id}: todas las queries terminadas")
+
+    def _finish(self, client_id):
+        self._finished.add(client_id)
+        self._eofs.pop(client_id, None)
+        self._done.pop(client_id, None)
+        for query_id in self.dedup_queries:
+            self._seen.pop((client_id, query_id), None)
+        self._persist(client_id, "finished", {"op": "finished", "client_id": client_id})
+
+    # Persistencia
+
+    def recover(self):
+        if self._wal is None:
+            return
+        snapshot, deltas = self._wal.start()
+        if snapshot is not None:
+            self._finished = set(snapshot.get("finished", []))
+            self._eofs = {}
+            for client_id, query_id, replicas in snapshot.get("eofs", []):
+                self._eofs.setdefault(client_id, {})[query_id] = set(replicas)
+            self._done = {c: set(qs) for c, qs in snapshot.get("done", [])}
+            self._seen = {(c, q): set(ids) for c, q, ids in snapshot.get("seen", [])}
+        for delta in deltas:
+            self._apply(delta)
+
+    def close(self):
+        if self._wal is not None:
+            self._wal.close()
+            self._wal = None
+
+    def _apply(self, delta):
+        op, client_id = delta["op"], delta["client_id"]
+        if op == "finished":
+            self._finished.add(client_id)
+            self._eofs.pop(client_id, None)
+            self._done.pop(client_id, None)
+            for query_id in self.dedup_queries:
+                self._seen.pop((client_id, query_id), None)
+        elif client_id not in self._finished:
+            if op == "seen":
+                self._seen.setdefault((client_id, delta["query_id"]), set()).add(delta["batch_id"])
+            elif op == "eof":
+                self._eofs.setdefault(client_id, {}).setdefault(delta["query_id"], set()).add(delta["replica_id"])
+            elif op == "done":
+                self._done.setdefault(client_id, set()).add(delta["query_id"])
+
+    def _serialize(self):
+        return {
+            "finished": list(self._finished),
+            "eofs": [[c, q, sorted(r)] for c, by_q in self._eofs.items() for q, r in by_q.items()],
+            "done": [[c, sorted(qs)] for c, qs in self._done.items()],
+            "seen": [[c, q, sorted(ids)] for (c, q), ids in self._seen.items()],
+        }
+
+    def _persist(self, client_id, key, delta):
+        if self._wal is None or self._wal.already_processed(client_id, key):
+            return
+        self._wal.append(client_id, key, delta)
+        if self._wal.should_snapshot():
+            self._wal.create_snapshot(self._serialize)

@@ -20,13 +20,15 @@ PREVIOUS_STAGE_REPLICAS = int(os.environ.get("PREVIOUS_STAGE_REPLICAS", "1"))
 NEXT_STAGE_REPLICAS = int(os.environ.get("NEXT_STAGE_REPLICAS", "1"))
 SNAPSHOT_EVERY = int(os.environ.get("SNAPSHOT_EVERY", 1000))
 STATE_DIR = os.environ.get("STATE_DIR", f"data/state/worker_{REPLICA_ID}")
+RESULTS_EXCHANGE = os.environ.get("RESULTS_EXCHANGE_NAME", "results_exchange")
+RESULT_DISPATCHERS = int(os.environ.get("RESULT_DISPATCHERS", "1"))
 
 class WordCounterWorker(StatefulWorker):
     def __init__(self, batch_size, host, input_exchange_name, input_exchange_prefix, replica_id, results_queue_name, top_exchange_name, top_exchange_rk_prefix, top_size, previous_stage_replicas, next_stage_replicas, state_dir, snapshot_every):
         super().__init__(batch_size, host, state_dir, snapshot_every)
         self.next_stage_replicas = next_stage_replicas
         top_routing_keys = [f"{top_exchange_rk_prefix}_{i}" for i in range(self.next_stage_replicas)]
-        self._create_output_queue(results_queue_name)
+        self._create_client_output_exchange(RESULTS_EXCHANGE, "result_dispatcher", RESULT_DISPATCHERS)
         self._create_output_exchange(top_exchange_name, top_routing_keys)
         self.results_queue_name = results_queue_name
         self.top_exchange_name = top_exchange_name
@@ -58,7 +60,7 @@ class WordCounterWorker(StatefulWorker):
         entry, eng_count, fre_count = self._accumulate_word(client_id, word, in_language)
         if (not entry[1]) and entry[0].intersection_reached():
             entry[1] = True
-            self.emit(client_id, self.results_queue_name, [self.result_query_id, word])
+            self.emit_by_client(client_id, RESULTS_EXCHANGE, [self.result_query_id, word])
         self._record_batch_delta(client_id, word, eng_count, fre_count, entry[1])
 
     def _on_barrier(self, client_id):

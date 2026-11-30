@@ -9,7 +9,7 @@ from common.handshake.server_handshake_performer import ServerHandshakePerformer
 from common.heartbeat import ManualHeartbeatSender
 from common.persistence import StateManager
 from common.utils import get_heartbeat_config
-from results_dispatcher.result_dispatcher import ResultsDispatcher
+from response_forwarder import ResponseForwarder
 import itertools
 
 SERVER_HOST = os.environ["SERVER_HOST"]
@@ -17,24 +17,12 @@ SERVER_PORT = int(os.environ["SERVER_PORT"])
 
 MOM_HOST = os.environ["RABBITMQ_HOST"]
 RAW_ARTICLES_QUEUE = os.environ["RAW_ARTICLES_QUEUE"]
-RESULTS_QUEUE = os.environ["RESULTS_QUEUE"]
-
-QUERIES_ENV = os.environ.get("QUERIES")
-if QUERIES_ENV:
-    QUERIES = tuple(int(x.strip()) for x in QUERIES_ENV.split(",") if x.strip())
-else:
-    QUERIES = (1, 2, 3, 4, 5)
-
-EOFS_EXPECTED = {}
-for q in QUERIES:
-    nombre_variable = f"Q{q}_EOF_EXPECTED"
-    valor = os.environ.get(nombre_variable, "1")
-    EOFS_EXPECTED[q] = int(valor)
+CLIENT_RESPONSES_QUEUE = os.environ["CLIENT_RESPONSES_QUEUE"]
 
 PERSISTENCE_DIRECTORY = os.environ.get("PERSISTENCE_DIRECTORY", "data/state")
 CLIENT_ID_STATE_DIR = os.path.join(PERSISTENCE_DIRECTORY, "client_id")
-RESPONSES_STATE_DIR = os.path.join(PERSISTENCE_DIRECTORY, "responses")
 REQUESTS_STATE_DIR = os.path.join(PERSISTENCE_DIRECTORY, "requests")
+RESPONSES_STATE_DIR = os.path.join(PERSISTENCE_DIRECTORY, "responses")
 SNAPSHOT_EVERY = int(os.environ.get("SNAPSHOT_EVERY", "1000"))
 
 
@@ -101,38 +89,23 @@ def handle_client_request(client_socket, message_handler_inst, lock):
 
 
 def handle_client_response(client_list):
-    responses_state_manager = StateManager(RESPONSES_STATE_DIR, SNAPSHOT_EVERY)
-    results_queue = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, RESULTS_QUEUE)
-    dispatcher = ResultsDispatcher(
-        client_list,
-        EOFS_EXPECTED,
-        responses_state_manager,
-    )
+    responses_queue = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, CLIENT_RESPONSES_QUEUE)
+    forwarder = ResponseForwarder(client_list, RESPONSES_STATE_DIR, SNAPSHOT_EVERY)
 
-    def _periodic_flush():
+    def _forward_response(message, ack, nack):
         try:
-            dispatcher.flush_pending()
-        except Exception as err:
-            logging.exception(err)
-        finally:
-            if results_queue.connection and results_queue.connection.is_open:
-                results_queue.connection.call_later(0.5, _periodic_flush)
-
-    def _consume_result(message, ack, nack):
-        try:
-            dispatcher.handle(message)
+            forwarder.forward(message)
         except Exception as e:
             logging.exception(e)
         ack()
 
     try:
-        results_queue.connection.call_later(0.5, _periodic_flush)
-        results_queue.start_consuming(_consume_result)
+        responses_queue.start_consuming(_forward_response)
     except Exception as e:
         logging.exception(e)
     finally:
-        responses_state_manager.close()
-        results_queue.close()
+        forwarder.close()
+        responses_queue.close()
 
 
 def handle_sigterm(server_socket, client_list, sigterm_received):

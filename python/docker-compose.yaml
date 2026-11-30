@@ -6,6 +6,7 @@ services:
     container_name: client_0
     depends_on:
     - gateway
+    - result_dispatcher_0
     - article_splitter_0
     - article_splitter_1
     - year_filter_0
@@ -48,12 +49,28 @@ services:
     - SERVER_PORT=5678
     - RESULTS_QUEUE=results_queue
     - RAW_ARTICLES_QUEUE=raw_articles_queue
+
+  result_dispatcher_0:
+    build:
+      context: ./src/
+      dockerfile: result_dispatcher/Dockerfile
+    container_name: result_dispatcher_0
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    environment:
+    - RABBITMQ_HOST=rabbitmq
+    - PYTHONUNBUFFERED=1
+    - RESULTS_EXCHANGE_NAME=results_exchange
+    - REPLICA_ID=0
+    - GATEWAY_RESULTS_QUEUE=results_queue
     - QUERIES=1,2,3,4,5
     - Q1_EOF_EXPECTED=1
     - Q2_EOF_EXPECTED=1
     - Q3_EOF_EXPECTED=1
     - Q4_EOF_EXPECTED=1
     - Q5_EOF_EXPECTED=1
+    - RESULT_DISPATCHERS=1
 
   rabbitmq:
     build:

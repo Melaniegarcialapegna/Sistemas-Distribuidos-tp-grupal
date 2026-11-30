@@ -9,6 +9,8 @@ from common import middleware
 from recent_store.recent_store import RecentStore
 
 AVERAGE_KEY_PREFIX = "average_exchange"
+RESULTS_EXCHANGE = os.environ.get("RESULTS_EXCHANGE_NAME", "results_exchange")
+RESULT_DISPATCHERS = int(os.environ.get("RESULT_DISPATCHERS", "1"))
 
 
 class AverageFilterWorker(BaseWorker):
@@ -21,7 +23,7 @@ class AverageFilterWorker(BaseWorker):
         self.clients_average = {} #{client_id : average}
         self.barriers = {} 
 
-        self._create_output_queue(results_queue)
+        self._create_client_output_exchange(RESULTS_EXCHANGE, "result_dispatcher", RESULT_DISPATCHERS)
         self.results_queue = results_queue 
 
         self.store = RecentStore(store_path)

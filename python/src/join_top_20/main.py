@@ -16,6 +16,8 @@ TOP_SIZE = int(os.environ.get("TOP_SIZE", 20))
 PREVIOUS_STAGE_REPLICAS = int(os.environ.get("PREVIOUS_STAGE_REPLICAS", "1"))
 SNAPSHOT_EVERY = int(os.environ.get("SNAPSHOT_EVERY", 1000))
 STATE_DIR = f"data/state/join_top_20/worker_{REPLICA_ID}"
+RESULTS_EXCHANGE = os.environ.get("RESULTS_EXCHANGE_NAME", "results_exchange")
+RESULT_DISPATCHERS = int(os.environ.get("RESULT_DISPATCHERS", "1"))
 
 
 class JoinTop20Worker(StatefulWorker):
@@ -23,7 +25,7 @@ class JoinTop20Worker(StatefulWorker):
         self.data = {}  # Diccionario para almacenar los datos por cliente_id {client_id: [current_top_20]}
         self._pending_deltas = {} # {client_id: [current_top_20]}
         super().__init__(batch_size, host, state_dir, snapshot_every)
-        self._create_output_queue(results_queue_name)
+        self._create_client_output_exchange(RESULTS_EXCHANGE, "result_dispatcher", RESULT_DISPATCHERS)
         self.results_queue_name = results_queue_name
         self.eof_coordinator = ExchangeEofCoordinator(
             replica_id=replica_id,
@@ -63,7 +65,7 @@ class JoinTop20Worker(StatefulWorker):
     def _on_barrier(self, client_id):
         logging.info(f"Client {client_id}: barrier reached, flushing data")
         top_20 = self.data.pop(client_id, []) # Obtenemos y eliminamos los datos del cliente, nos devuelve un arreglo de WordItem
-        self.emit(client_id, self.results_queue_name, [self.result_query_id, top_20]) # Enviamos los top k al results_queue
+        self.emit_by_client(client_id, RESULTS_EXCHANGE, [self.result_query_id, top_20])
         self._flush_all(client_id)
         self.update_state(client_id, "done", {"op": "client_done", "client_id": client_id})
 

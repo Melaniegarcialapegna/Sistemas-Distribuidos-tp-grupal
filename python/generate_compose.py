@@ -8,7 +8,7 @@ QUERY_NODES = {
     2: {"ARTICLE_SPLITTER", "YEAR_FILTER", "BIOGRAPHY_FILTER", "IMAGE_DOWNLOADER"},
     3: {"ARTICLE_SPLITTER", "TOKENIZER", "UNIQUE_WORDS_FILTER", "HASHER", "WORD_COUNTER"},
     4: {"ARTICLE_SPLITTER", "TOKENIZER", "UNIQUE_WORDS_FILTER", "HASHER", "WORD_COUNTER", "JOIN_TOP_20"},
-    5: {"ARTICLE_SPLITTER", "TOKENIZER", "SUM", "SUM_JOIN", "AVERAGE_FILTER"},
+    5: {"ARTICLE_SPLITTER", "TOKENIZER", "SUM_HASHER", "SUM", "SUM_JOIN", "AVERAGE_FILTER"},
 }
 
 NODE_DISPLAY_NAMES = {
@@ -22,6 +22,7 @@ NODE_DISPLAY_NAMES = {
     "HASHER": "Hasher",
     "WORD_COUNTER": "Word Counter",
     "JOIN_TOP_20": "Join Top 20",
+    "SUM_HASHER": "Sum Hasher",
     "SUM": "Sum",
     "SUM_JOIN": "Sum Join",
     "AVERAGE_FILTER": "Average Filter",
@@ -38,6 +39,7 @@ NODE_ORDER = [
     "HASHER",
     "WORD_COUNTER",
     "JOIN_TOP_20",
+    "SUM_HASHER",
     "SUM",
     "SUM_JOIN",
     "AVERAGE_FILTER",
@@ -433,10 +435,42 @@ def generate_join_top_20(count, prev_replicas):
     return "\n\n".join(blocks)
 
 
+def generate_sum_hashers(count, tokenizer_replicas, sum_replicas):
+    deps_lines = ["      rabbitmq:\n        condition: service_healthy"]
+    for j in range(tokenizer_replicas):
+        deps_lines.append(f"      tokenizer_{j}:\n        condition: service_started")
+    deps_block = "\n".join(deps_lines)
+
+    blocks = []
+    for i in range(count):
+        blocks.append(f"""  sum_hasher_{i}:
+    build:
+      context: ./src/
+      dockerfile: sum_hasher/Dockerfile
+    container_name: sum_hasher_{i}
+    depends_on:
+{deps_block}
+    environment:
+    - REPLICA_ID={i}
+    - INPUT_QUEUE_NAME=abstracts_length_queue
+    - OUTPUT_EXCHANGE_NAME=affinity_articles_exchange
+    - OUTPUT_ROUTING_KEY_PREFIX=affinity_articles
+    - CONTROL_EXCHANGE_NAME=sum_hasher_control
+    - CONTROL_ROUTING_KEY=
+    - RABBITMQ_HOST=rabbitmq
+    - PREVIOUS_STAGE_REPLICAS={tokenizer_replicas}
+    - NEXT_STAGE_REPLICAS={sum_replicas}
+    - BATCH_SIZE=100
+    - PYTHONUNBUFFERED=1""")
+    return "\n\n".join(blocks)
+
+
 def generate_sums(count, prev_replicas, sum_join_amount):
     deps_lines = [
         "      rabbitmq:\n        condition: service_healthy"
     ]
+    for j in range(prev_replicas):
+        deps_lines.append(f"      sum_hasher_{j}:\n        condition: service_started")
     for j in range(sum_join_amount):
         deps_lines.append(f"      sum_join_{j}:\n        condition: service_started")
     deps_block = "\n".join(deps_lines)
@@ -454,9 +488,8 @@ def generate_sums(count, prev_replicas, sum_join_amount):
     - RABBITMQ_HOST=rabbitmq
     - REPLICA_ID={i}
     - PREVIOUS_STAGE_REPLICAS={prev_replicas}
-    - INPUT_QUEUE_NAME=abstracts_length_queue
-    - CONTROL_EXCHANGE_NAME=sum_control
-    - CONTROL_ROUTING_KEY=
+    - INPUT_EXCHANGE_NAME=affinity_articles_exchange
+    - INPUT_EXCHANGE_PREFIX=affinity_articles
     - SUM_JOIN_EXCHANGE=sum_join
     - SUM_JOIN_AMOUNT={sum_join_amount}
     - BATCH_SIZE=100
@@ -627,8 +660,11 @@ def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count
     if "JOIN_TOP_20" in needed_nodes:
         services.append(generate_join_top_20(replicas["JOIN_TOP_20"], replicas["WORD_COUNTER"]))
 
+    if "SUM_HASHER" in needed_nodes:
+        services.append(generate_sum_hashers(replicas["SUM_HASHER"], replicas["TOKENIZER"], replicas["SUM"]))
+
     if "SUM" in needed_nodes:
-        services.append(generate_sums(replicas["SUM"], replicas["TOKENIZER"], replicas["SUM_JOIN"]))
+        services.append(generate_sums(replicas["SUM"], replicas["SUM_HASHER"], replicas["SUM_JOIN"]))
 
     if "SUM_JOIN" in needed_nodes:
         services.append(generate_sum_joins(replicas["SUM_JOIN"], replicas["SUM"], replicas["AVERAGE_FILTER"]))

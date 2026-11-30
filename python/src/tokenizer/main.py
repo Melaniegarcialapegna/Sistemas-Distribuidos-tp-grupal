@@ -37,7 +37,6 @@ class TokenizerWorker(BaseWorker):
         length = len(filtered_abstract)
         if year <= YEAR_FILTER:
             self.emit(client_id,self.q5_old_queue,[length, article_id]) 
-            self.emit(client_id,self.q5_old_queue,[length, article_id]) 
         else:
             self.emit(client_id,self.q5_recent_queue,[url,length]) 
         if filtered_abstract:

@@ -63,7 +63,45 @@ def generate_rabbitmq():
     - 15672:15672"""
 
 
-def generate_gateway(wanted_queries, replicas):
+def generate_result_dispatchers(count, wanted_queries, replicas):
+    blocks = []
+    env = [
+        "    - RABBITMQ_HOST=rabbitmq",
+        "    - RESULTS_EXCHANGE_NAME=results_exchange",
+        "    - RESULTS_ROUTING_KEY_PREFIX=result_dispatcher",
+        "    - GATEWAY_RESULTS_QUEUE_NAME=results_queue",
+        "    - QUERIES=" + ",".join(str(q) for q in sorted(wanted_queries)),
+        "    - SNAPSHOT_EVERY=1000",
+        "    - STATE_ROOT=/data/state",
+        "    - PYTHONUNBUFFERED=1",
+    ]
+    eof_replicas = {
+        1: replicas.get("LANGUAGE_FILTER", 1),
+        2: replicas.get("IMAGE_DOWNLOADER", 1),
+        3: replicas.get("WORD_COUNTER", 1),
+        4: replicas.get("JOIN_TOP_20", 1),
+        5: replicas.get("AVERAGE_FILTER", 1),
+    }
+    for query in wanted_queries:
+        env.append(f"    - Q{query}_EOF_EXPECTED={eof_replicas[query]}")
+    for i in range(count):
+        blocks.append(f"""  result_dispatcher_{i}:
+    build:
+      context: ./src/
+      dockerfile: result_dispatcher/Dockerfile
+    container_name: result_dispatcher_{i}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    volumes:
+    - ./state/result_dispatcher_{i}:/data/state/result_dispatcher_{i}
+    environment:
+    - REPLICA_ID={i}
+{chr(10).join(env)}""")
+    return "\n\n".join(blocks)
+
+
+def generate_gateway(wanted_queries, replicas, result_dispatcher_count=1):
     queries_str = ",".join(str(q) for q in sorted(wanted_queries))
     env_lines = [
         "    - RABBITMQ_HOST=rabbitmq",
@@ -78,15 +116,15 @@ def generate_gateway(wanted_queries, replicas):
         "    - SNAPSHOT_EVERY=1000",
     ]
     if 1 in wanted_queries:
-        env_lines.append(f"    - Q1_EOF_EXPECTED={replicas.get('LANGUAGE_FILTER', 1)}")
+        env_lines.append(f"    - Q1_EOF_EXPECTED={result_dispatcher_count}")
     if 2 in wanted_queries:
-        env_lines.append(f"    - Q2_EOF_EXPECTED={replicas.get('IMAGE_DOWNLOADER', 1)}")
+        env_lines.append(f"    - Q2_EOF_EXPECTED={result_dispatcher_count}")
     if 3 in wanted_queries:
-        env_lines.append(f"    - Q3_EOF_EXPECTED={replicas.get('WORD_COUNTER', 1)}")
+        env_lines.append(f"    - Q3_EOF_EXPECTED={result_dispatcher_count}")
     if 4 in wanted_queries:
-        env_lines.append(f"    - Q4_EOF_EXPECTED={replicas.get('JOIN_TOP_20', 1)}")
+        env_lines.append(f"    - Q4_EOF_EXPECTED={result_dispatcher_count}")
     if 5 in wanted_queries:
-        env_lines.append(f"    - Q5_EOF_EXPECTED={replicas.get('AVERAGE_FILTER', 1)}")
+        env_lines.append(f"    - Q5_EOF_EXPECTED={result_dispatcher_count}")
 
     env_block = "\n".join(env_lines)
     return f"""  gateway:
@@ -574,6 +612,31 @@ def inject_worker_heartbeat_env(service_block, interval=1.0, exchange="heartbeat
     return "\n".join(result)
 
 
+def inject_result_affinity_env(service_block, dispatcher_count):
+    lines = service_block.splitlines()
+    result = []
+    current_container = None
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("container_name:"):
+            current_container = stripped.split(":", 1)[1].strip()
+        result.append(line)
+        if (
+            stripped == "environment:"
+            and current_container
+            and (
+                current_container.startswith("language_filter_")
+                or current_container.startswith("image_downloader_")
+                or current_container.startswith("word_counter_")
+                or current_container.startswith("join_top_20_")
+                or current_container.startswith("average_filter_")
+            )
+        ):
+            result.append("    - RESULTS_EXCHANGE_NAME=results_exchange")
+            result.append(f"    - RESULT_DISPATCHERS={dispatcher_count}")
+    return "\n".join(result)
+
+
 def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count=1, input_files=None, input_file=None, watchdog_count=3):
     inputs = input_files if input_files is not None else (input_file or "/datasets")
     needed_nodes = set()
@@ -582,6 +645,10 @@ def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count
 
     client_depends = ["gateway"]
     worker_containers = ["gateway"]
+    result_dispatcher_count = replicas.get("RESULT_DISPATCHER", 1)
+    for i in range(result_dispatcher_count):
+        worker_containers.append(f"result_dispatcher_{i}")
+        client_depends.append(f"result_dispatcher_{i}")
     for node in NODE_ORDER:
         if node in needed_nodes:
             count = replicas.get(node, 1)
@@ -593,8 +660,11 @@ def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count
 
     services = []
     services.append(generate_clients(client_count, wanted_queries, client_depends, row_batch_size=row_batch_size, input_files=inputs))
-    services.append(generate_gateway(wanted_queries, replicas))
+    result_dispatcher_count = replicas.get("RESULT_DISPATCHER", 1)
+    services.append(generate_gateway(wanted_queries, replicas, result_dispatcher_count))
     services.append(generate_rabbitmq())
+    result_dispatcher_count = replicas.get("RESULT_DISPATCHER", 1)
+    services.append(generate_result_dispatchers(result_dispatcher_count, wanted_queries, replicas))
 
     if "ARTICLE_SPLITTER" in needed_nodes:
         services.append(generate_article_splitters(replicas["ARTICLE_SPLITTER"]))
@@ -639,6 +709,10 @@ def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count
     # Inyectamos monitoreo de heartbeats en gateway y todos los workers (excluimos client y rabbitmq)
     services[1] = inject_worker_heartbeat_env(services[1])
     services[3:] = [inject_worker_heartbeat_env(s) for s in services[3:]]
+    services[3:] = [
+        inject_result_affinity_env(s, result_dispatcher_count)
+        for s in services[3:]
+    ]
 
     watchdogs_block = generate_watchdogs(watchdog_count, worker_containers)
     if watchdogs_block:
@@ -786,6 +860,10 @@ def main():
             else:
                 replicas[node] = 1
                 print(f"{NODE_DISPLAY_NAMES[node]} ({node}): 1 instancia (default)")
+
+    replicas["RESULT_DISPATCHER"] = cli_replicas.get("RESULT_DISPATCHER", 1)
+    if "RESULT_DISPATCHER" in cli_replicas:
+        print(f"Result Dispatcher (RESULT_DISPATCHER): {replicas['RESULT_DISPATCHER']} instancias (especificado por CLI)")
 
     # Determinar cantidad de clientes
     if "CLIENT" in cli_replicas:

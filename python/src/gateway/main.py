@@ -155,7 +155,6 @@ def main():
     client_id_generator = itertools.count(last_client_id + 1)
 
     hb_config = get_heartbeat_config(required=False, require_service_name=True)
-    hb_handler = None
     heartbeat_sender = None
 
     try:
@@ -166,12 +165,11 @@ def main():
                 response_task = processes_pool.apply_async(handle_client_response, (client_list,))
 
                 if hb_config:
-                    hb_handler = middleware.RabbitMQHandler(MOM_HOST)
                     heartbeat_sender = ManualHeartbeatSender(
-                        middleware_handler=hb_handler,
+                        targets=hb_config.targets,
                         service_name=hb_config.service_name,
-                        exchange_name=hb_config.exchange_name,
                         interval=hb_config.interval,
+                        log_intervals=hb_config.log_intervals,
                     )
 
                 with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server_socket:
@@ -253,11 +251,11 @@ def main():
                             (client_socket, message_handler_instance, lock),
                         )
     finally:
-        if hb_handler is not None:
+        if heartbeat_sender is not None:
             try:
-                hb_handler.close()
+                heartbeat_sender.close()
             except Exception as e:
-                logging.debug(f"Error closing heartbeat handler: {e}")
+                logging.debug(f"Error closing heartbeat sender: {e}")
         client_id_state_manager.close()
 
     return 0

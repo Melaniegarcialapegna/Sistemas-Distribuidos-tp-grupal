@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 import os
-from typing import Any, Callable, List, Optional, TypeVar
+from typing import Any, Callable, List, Optional, Tuple, TypeVar
 
 T = TypeVar("T")
 _MISSING = object()
@@ -48,9 +48,10 @@ class ServiceInfo:
 
 @dataclass(frozen=True)
 class HeartbeatConfig:
-    exchange_name: str
+    targets: List[Tuple[str, int]]
     interval: float
     service_name: Optional[str] = None
+    log_intervals: bool = False
 
 
 @dataclass(frozen=True)
@@ -80,6 +81,7 @@ class WatchdogConfig:
     total_watchdogs: int
     election_timeout: float
     watchdog_exchange_name: str
+    heartbeat_udp_port: int = 9000
 
 
 def get_service_info(
@@ -99,20 +101,44 @@ def get_service_info(
     )
 
 
+def _parse_heartbeat_targets(raw: str) -> List[Tuple[str, int]]:
+    targets: List[Tuple[str, int]] = []
+    for entry in raw.split(","):
+        item = entry.strip()
+        if not item:
+            continue
+        if ":" not in item:
+            raise ValueError(f"Invalid HEARTBEAT_TARGETS entry (expected host:port): {item!r}")
+        host, port_str = item.rsplit(":", 1)
+        host = host.strip()
+        if not host:
+            raise ValueError(f"Invalid HEARTBEAT_TARGETS entry (empty host): {item!r}")
+        targets.append((host, int(port_str.strip())))
+    return targets
+
+
 def get_heartbeat_config(
     required: bool = True,
     require_service_name: bool = True,
 ) -> Optional[HeartbeatConfig]:
     """
-    Lee la configuración de heartbeats (compartida por BaseWorker y Watchdog).
-    Si `required=False` y `HEARTBEAT_EXCHANGE_NAME` no está definida, retorna None.
+    Lee la configuración de heartbeats UDP (compartida por BaseWorker, Gateway y Watchdog).
+    Si `required=False` y `HEARTBEAT_TARGETS` no está definida, retorna None.
     """
-    exchange_name = (
-        get_env("HEARTBEAT_EXCHANGE_NAME")
+    raw_targets = (
+        get_env("HEARTBEAT_TARGETS")
         if required
-        else get_env("HEARTBEAT_EXCHANGE_NAME", default=None)
+        else get_env("HEARTBEAT_TARGETS", default=None)
     )
-    if not exchange_name:
+    if not raw_targets:
+        if required:
+            raise ValueError("HEARTBEAT_TARGETS must not be empty")
+        return None
+
+    targets = _parse_heartbeat_targets(raw_targets)
+    if not targets:
+        if required:
+            raise ValueError("HEARTBEAT_TARGETS must contain at least one host:port target")
         return None
 
     service_name = (
@@ -120,10 +146,13 @@ def get_heartbeat_config(
         if require_service_name
         else get_env("SERVICE_NAME", default=None)
     )
+    log_raw = get_env("HEARTBEAT_LOG_INTERVALS", default="false")
+    log_intervals = str(log_raw).strip().lower() in ("1", "true", "yes", "si")
     return HeartbeatConfig(
-        exchange_name=exchange_name,
+        targets=targets,
         interval=get_env("HEARTBEAT_INTERVAL", float),
         service_name=service_name,
+        log_intervals=log_intervals,
     )
 
 
@@ -167,6 +196,7 @@ def get_watchdog_config() -> WatchdogConfig:
         total_watchdogs=get_env("TOTAL_WATCHDOGS", int),
         election_timeout=get_env("ELECTION_TIMEOUT", float),
         watchdog_exchange_name=get_env("WATCHDOG_EXCHANGE_NAME"),
+        heartbeat_udp_port=get_env("HEARTBEAT_UDP_PORT", int, default=9000),
     )
 
 def fnv1a_32(data: bytes) -> int:           

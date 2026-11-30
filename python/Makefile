@@ -10,6 +10,7 @@ up:
 down:
 	docker compose -f docker-compose.yaml stop -t 5
 	docker compose -f docker-compose.yaml down
+	sudo rm -rf state
 .PHONY: down
 
 logs:

@@ -1,7 +1,8 @@
 from __future__ import annotations
 import logging
+import socket
 import time
-from typing import TYPE_CHECKING
+from typing import Iterable, Optional, Tuple, TYPE_CHECKING
 
 from common.message_protocol.internal import TLVSerializer
 from common.message_protocol.msgtype import HeartbeatMessageType
@@ -14,39 +15,70 @@ logger = logging.getLogger(__name__)
 
 class BaseHeartbeatSender:
     """
-    Clase base con la lógica común para serializar y emitir heartbeats a través de RabbitMQ.
+    Clase base con la lógica común para serializar y emitir heartbeats por UDP.
     """
 
     def __init__(
         self,
-        middleware_handler: MiddlewareHandler,
+        targets: Iterable[Tuple[str, int]],
         service_name: str,
-        exchange_name: str,
         interval: float = 1.0,
+        middleware_handler: Optional[MiddlewareHandler] = None,
+        sock: Optional[socket.socket] = None,
+        log_intervals: bool = False,
     ):
         """
-        :param middleware_handler: Instancia de MiddlewareHandler (RabbitMQHandler).
+        :param targets: Destinos UDP (host, port) de los Watchdogs.
         :param service_name: Nombre o ID del servicio emisor (ej: 'word_counter_0', 'gateway').
-        :param exchange_name: Nombre del exchange de destino (típicamente fanout).
         :param interval: Intervalo entre latidos en segundos.
+        :param middleware_handler: Instancia opcional de MiddlewareHandler para scheduling con call_later.
+        :param sock: Socket UDP opcional (inyectable para tests).
+        :param log_intervals: Si es True, loguea el tiempo transcurrido entre envíos de heartbeats.
         """
-        self.middleware_handler = middleware_handler
         self.service_name = service_name
-        self.exchange_name = exchange_name
         self.interval = float(interval)
-        self._last_sent_at: float | None = None
+        self.middleware_handler = middleware_handler
+        self.log_intervals = bool(log_intervals)
+        self.targets = self._resolve_targets(targets)
+        self._sock: Optional[socket.socket] = (
+            sock if sock is not None else socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        )
+        self._payload = TLVSerializer.serialize_message(
+            HeartbeatMessageType(payload=[self.service_name])
+        )
+        self._last_sent_at: Optional[float] = None
+
+    def _resolve_targets(self, targets: Iterable[Tuple[str, int]]) -> list[Tuple[str, int]]:
+        """Resuelve hostnames a IPv4 una sola vez al iniciar para evitar bloqueos DNS en sendto()."""
+        resolved: list[Tuple[str, int]] = []
+        for host, port in targets:
+            host_str = str(host)
+            port_int = int(port)
+            try:
+                ip = socket.gethostbyname(host_str)
+                resolved.append((ip, port_int))
+            except OSError as e:
+                logger.debug(f"[{self.service_name}] No se pudo resolver {host_str}: {e}")
+                resolved.append((host_str, port_int))
+        return resolved
 
     def send(self) -> None:
-        """Serializa y publica un heartbeat en el exchange configurado."""
+        """Envía un datagrama UDP de heartbeat a cada destino configurado."""
+        if self._sock is None:
+            return
+        if self.log_intervals:
+            if self._last_sent_at is None:
+                logger.info(f"[{self.service_name}] Heartbeat enviado (inicial)")
+            else:
+                logger.info(
+                    f"[{self.service_name}] Heartbeat enviado (delta={time.monotonic() - self._last_sent_at:.3f}s)"
+                )
         try:
-            conn = getattr(self.middleware_handler, "connection", None)
-            if conn is not None and conn.is_open:
-                conn.process_data_events(time_limit=0)
-            message = HeartbeatMessageType(payload=[self.service_name])
-            payload = TLVSerializer.serialize_message(message)
-            self.middleware_handler.broadcast(self.exchange_name, payload)
-        except Exception as e:
-            logger.error(f"[{self.service_name}] Error enviando heartbeat: {e}")
+            for target in self.targets:
+                try:
+                    self._sock.sendto(self._payload, target)
+                except OSError as e:
+                    logger.debug(f"[{self.service_name}] Error enviando heartbeat UDP a {target}: {e}")
         finally:
             self._last_sent_at = time.monotonic()
 
@@ -58,28 +90,47 @@ class BaseHeartbeatSender:
             return True
         return False
 
+    def close(self) -> None:
+        """Cierra el socket UDP asociado."""
+        if self._sock is not None:
+            try:
+                self._sock.close()
+            except OSError:
+                pass
+            finally:
+                self._sock = None
+
 
 class ManualHeartbeatSender(BaseHeartbeatSender):
     """
-    Emisor de heartbeats bajo demanda para loops que no corren sobre el event loop de Pika
+    Emisor de heartbeats bajo demanda por UDP para loops que no corren sobre el event loop de Pika
     (por ejemplo, un servidor bloqueado en socket.accept() con timeout).
     """
 
 
 class HeartbeatSender(BaseHeartbeatSender):
     """
-    Componente reutilizable para emitir heartbeats periódicos a través de RabbitMQ.
-    Puede ser utilizado por Workers y Watchdogs con event loop de Pika.
+    Componente reutilizable para emitir heartbeats periódicos por UDP usando el timer
+    `call_later` del MiddlewareHandler (Workers y Watchdogs).
     """
 
     def __init__(
         self,
-        middleware_handler: MiddlewareHandler,
+        targets: Iterable[Tuple[str, int]],
         service_name: str,
-        exchange_name: str,
         interval: float = 1.0,
+        middleware_handler: Optional[MiddlewareHandler] = None,
+        sock: Optional[socket.socket] = None,
+        log_intervals: bool = False,
     ):
-        super().__init__(middleware_handler, service_name, exchange_name, interval)
+        super().__init__(
+            targets=targets,
+            service_name=service_name,
+            interval=interval,
+            middleware_handler=middleware_handler,
+            sock=sock,
+            log_intervals=log_intervals,
+        )
         self._running: bool = False
         self._stopping: bool = False
 
@@ -96,15 +147,16 @@ class HeartbeatSender(BaseHeartbeatSender):
 
     def stop(self) -> None:
         """
-        Detiene el ciclo periódico de heartbeats.
+        Detiene el ciclo periódico de heartbeats y cierra el socket UDP.
         """
         self._stopping = True
         self._running = False
+        self.close()
 
     def _send(self) -> None:
         if self._stopping:
             return
 
         self.send()
-        if not self._stopping:
+        if not self._stopping and self.middleware_handler is not None:
             self.middleware_handler.call_later(self.interval, self._send)

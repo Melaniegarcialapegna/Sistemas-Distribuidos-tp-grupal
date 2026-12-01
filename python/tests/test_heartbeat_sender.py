@@ -1,4 +1,5 @@
 import os
+import socket
 import sys
 import unittest
 from unittest.mock import MagicMock, patch
@@ -37,39 +38,46 @@ from common.message_protocol.msgtype import HeartbeatMessageType
 
 class DummyMiddlewareHandler:
     def __init__(self):
-        self.broadcasts = []
         self.scheduled_callbacks = []
-
-    def broadcast(self, exchange, payload):
-        self.broadcasts.append((exchange, payload))
 
     def call_later(self, delay, callback):
         self.scheduled_callbacks.append((delay, callback))
 
 
+class DummySocket:
+    def __init__(self):
+        self.sent = []
+        self.closed = False
+
+    def sendto(self, payload, target):
+        self.sent.append((payload, target))
+
+    def close(self):
+        self.closed = True
+
+
 class TestHeartbeatSender(unittest.TestCase):
     def test_start_sends_heartbeat_and_schedules_next(self):
         handler = DummyMiddlewareHandler()
+        sock = DummySocket()
+        targets = [("watchdog_0", 9000), ("watchdog_1", 9000)]
         sender = HeartbeatSender(
-            middleware_handler=handler,
-            service_name="test_worker_0",
-            exchange_name="heartbeat_exchange",
+            targets=targets,
+            service_name="test_service",
             interval=2.0,
+            middleware_handler=handler,
+            sock=sock,
         )
 
         sender.start()
 
-        # Debe haber emitido un broadcast
-        self.assertEqual(len(handler.broadcasts), 1)
-        exchange, payload = handler.broadcasts[0]
-        self.assertEqual(exchange, "heartbeat_exchange")
-        
-        message = TLVDeserializer.deserialize_message(payload)
-        self.assertIsInstance(message, HeartbeatMessageType)
-        self.assertEqual(message.service_name, "test_worker_0")
-        self.assertEqual(message.payload, ["test_worker_0"])
+        self.assertEqual(len(sock.sent), 2)
+        for payload, target in sock.sent:
+            self.assertIn(target, targets)
+            msg = TLVDeserializer.deserialize_message(payload)
+            self.assertIsInstance(msg, HeartbeatMessageType)
+            self.assertEqual(msg.service_name, "test_service")
 
-        # Debe haber agendado el siguiente llamado
         self.assertEqual(len(handler.scheduled_callbacks), 1)
         delay, callback = handler.scheduled_callbacks[0]
         self.assertEqual(delay, 2.0)
@@ -77,104 +85,143 @@ class TestHeartbeatSender(unittest.TestCase):
 
     def test_start_is_idempotent(self):
         handler = DummyMiddlewareHandler()
+        sock = DummySocket()
         sender = HeartbeatSender(
-            middleware_handler=handler,
-            service_name="test_worker_0",
-            exchange_name="heartbeat_exchange",
+            targets=[("watchdog_0", 9000)],
+            service_name="test_service",
             interval=1.0,
+            middleware_handler=handler,
+            sock=sock,
         )
 
         sender.start()
-        sender.start()  # Segundo llamado debe ser ignorado
+        sender.start()
 
-        self.assertEqual(len(handler.broadcasts), 1)
+        self.assertEqual(len(sock.sent), 1)
         self.assertEqual(len(handler.scheduled_callbacks), 1)
 
     def test_subsequent_ticks_send_heartbeats(self):
         handler = DummyMiddlewareHandler()
+        sock = DummySocket()
         sender = HeartbeatSender(
-            middleware_handler=handler,
+            targets=[("watchdog_0", 9000)],
             service_name="test_service",
-            exchange_name="hb_ex",
             interval=1.5,
+            middleware_handler=handler,
+            sock=sock,
         )
 
         sender.start()
-        self.assertEqual(len(handler.broadcasts), 1)
+        self.assertEqual(len(sock.sent), 1)
 
-        # Simular el disparo del timer ejecutando el callback
         _, next_tick = handler.scheduled_callbacks.pop(0)
         next_tick()
 
-        self.assertEqual(len(handler.broadcasts), 2)
+        self.assertEqual(len(sock.sent), 2)
         self.assertEqual(len(handler.scheduled_callbacks), 1)
         self.assertEqual(handler.scheduled_callbacks[0][0], 1.5)
 
     def test_stop_prevents_further_heartbeats(self):
         handler = DummyMiddlewareHandler()
+        sock = DummySocket()
         sender = HeartbeatSender(
-            middleware_handler=handler,
+            targets=[("watchdog_0", 9000)],
             service_name="test_service",
-            exchange_name="hb_ex",
             interval=1.0,
+            middleware_handler=handler,
+            sock=sock,
         )
 
         sender.start()
-        self.assertEqual(len(handler.broadcasts), 1)
-        
-        # Obtenemos el callback agendado
+        self.assertEqual(len(sock.sent), 1)
+
         _, next_tick = handler.scheduled_callbacks.pop(0)
-
-        # Detenemos el sender
         sender.stop()
-
-        # Si el timer de pika llegara a dispararse después del stop, no debe emitir
         next_tick()
-        self.assertEqual(len(handler.broadcasts), 1)
+
+        self.assertEqual(len(sock.sent), 1)
         self.assertEqual(len(handler.scheduled_callbacks), 0)
+        self.assertTrue(sock.closed)
 
 
 class TestManualHeartbeatSender(unittest.TestCase):
     def test_maybe_send_respects_interval(self):
-        handler = DummyMiddlewareHandler()
+        sock = DummySocket()
         sender = ManualHeartbeatSender(
-            middleware_handler=handler,
+            targets=[("watchdog_0", 9000)],
             service_name="gateway",
-            exchange_name="hb_ex",
             interval=2.0,
+            sock=sock,
         )
 
         with patch("common.heartbeat.heartbeat_sender.time.monotonic", side_effect=[10.0, 10.0, 11.0, 12.0, 12.0]):
             self.assertTrue(sender.maybe_send())
-            self.assertEqual(len(handler.broadcasts), 1)
+            self.assertEqual(len(sock.sent), 1)
 
             self.assertFalse(sender.maybe_send())
-            self.assertEqual(len(handler.broadcasts), 1)
+            self.assertEqual(len(sock.sent), 1)
 
             self.assertTrue(sender.maybe_send())
-            self.assertEqual(len(handler.broadcasts), 2)
+            self.assertEqual(len(sock.sent), 2)
 
-        exchange, payload = handler.broadcasts[0]
-        self.assertEqual(exchange, "hb_ex")
+        payload, target = sock.sent[0]
+        self.assertEqual(target, ("watchdog_0", 9000))
         msg = TLVDeserializer.deserialize_message(payload)
         self.assertIsInstance(msg, HeartbeatMessageType)
         self.assertEqual(msg.service_name, "gateway")
 
-    def test_send_pumps_open_connection_events(self):
-        handler = DummyMiddlewareHandler()
-        handler.connection = MagicMock()
-        handler.connection.is_open = True
+    def test_real_udp_send_and_receive(self):
+        recv_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        recv_sock.bind(("127.0.0.1", 0))
+        recv_sock.settimeout(1.0)
+        port = recv_sock.getsockname()[1]
 
         sender = ManualHeartbeatSender(
-            middleware_handler=handler,
+            targets=[("127.0.0.1", port)],
             service_name="gateway",
-            exchange_name="hb_ex",
             interval=1.0,
         )
-        sender.send()
+        try:
+            sender.send()
+            data, _ = recv_sock.recvfrom(4096)
+            msg = TLVDeserializer.deserialize_message(data)
+            self.assertIsInstance(msg, HeartbeatMessageType)
+            self.assertEqual(msg.service_name, "gateway")
+        finally:
+            sender.close()
+            recv_sock.close()
 
-        handler.connection.process_data_events.assert_called_once_with(time_limit=0)
-        self.assertEqual(len(handler.broadcasts), 1)
+    def test_log_intervals_logs_delta(self):
+        sock = DummySocket()
+        sender = ManualHeartbeatSender(
+            targets=[("watchdog_0", 9000)],
+            service_name="gateway",
+            interval=1.0,
+            sock=sock,
+            log_intervals=True,
+        )
+        with patch("common.heartbeat.heartbeat_sender.time.monotonic", side_effect=[10.0, 11.25, 11.25]):
+            with self.assertLogs("common.heartbeat.heartbeat_sender", level="INFO") as cm:
+                sender.send()
+                sender.send()
+        self.assertTrue(any("inicial" in msg for msg in cm.output))
+        self.assertTrue(any("delta=1.250s" in msg for msg in cm.output))
+
+    def test_resolves_target_hostnames_once_on_init(self):
+        sock = DummySocket()
+        with patch("common.heartbeat.heartbeat_sender.socket.gethostbyname", return_value="172.20.0.5") as mock_dns:
+            sender = ManualHeartbeatSender(
+                targets=[("watchdog_0", 9000)],
+                service_name="gateway",
+                interval=1.0,
+                sock=sock,
+            )
+            sender.send()
+            sender.send()
+
+        mock_dns.assert_called_once_with("watchdog_0")
+        self.assertEqual(sock.sent[0][1], ("172.20.0.5", 9000))
+        self.assertEqual(sock.sent[1][1], ("172.20.0.5", 9000))
 
 
 if __name__ == "__main__":

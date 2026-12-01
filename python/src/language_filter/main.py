@@ -18,12 +18,14 @@ PREVIOUS_STAGE_REPLICAS = int(os.environ.get("PREVIOUS_STAGE_REPLICAS", "1"))
 SNAPSHOT_EVERY = int(os.environ.get("SNAPSHOT_EVERY", 1000))
 STATE_ROOT = os.environ.get("STATE_ROOT", "data/state")
 STATE_DIR = f"{STATE_ROOT}/language_filter_{REPLICA_ID}"
+RESULTS_EXCHANGE = os.environ.get("RESULTS_EXCHANGE_NAME", "results_exchange")
+RESULT_DISPATCHERS = int(os.environ.get("RESULT_DISPATCHERS", "1"))
 
 
 class LanguageFilterWorker(BaseWorker):
     def __init__(self, batch_size, host, input_exchange_name, input_routing_key_prefix, control_routing_key, control_exchange_name, q1_output_queue_name, replica_id, previous_stage_replicas, state_dir, snapshot_every):
         super().__init__(batch_size, host)
-        self._create_output_queue(q1_output_queue_name)
+        self._create_client_output_exchange(RESULTS_EXCHANGE, "result_dispatcher", RESULT_DISPATCHERS)
         self.q1_output_queue_name = q1_output_queue_name
         self.eof_coordinator = QueueSeqEofCoordinator(
                 replica_id=REPLICA_ID,
@@ -42,7 +44,7 @@ class LanguageFilterWorker(BaseWorker):
         language, url, date = message
         if language == ENGLISH_LANGUAGE:
             q1_projection = [self.result_query_id, url, date]
-            self.emit(client_id, self.q1_output_queue_name, q1_projection)            
+            self.emit_by_client(client_id, RESULTS_EXCHANGE, q1_projection)            
 
 def main():
     logging.basicConfig(level=logging.INFO)

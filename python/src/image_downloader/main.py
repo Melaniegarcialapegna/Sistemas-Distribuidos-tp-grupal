@@ -25,11 +25,13 @@ PREVIOUS_STAGE_REPLICAS = int(os.environ.get("PREVIOUS_STAGE_REPLICAS", "1"))
 SNAPSHOT_EVERY = int(os.environ.get("SNAPSHOT_EVERY", 1000))
 STATE_ROOT = os.environ.get("STATE_ROOT", "data/state")
 STATE_DIR = f"{STATE_ROOT}/image_downloader_{REPLICA_ID}"
+RESULTS_EXCHANGE = os.environ.get("RESULTS_EXCHANGE_NAME", "results_exchange")
+RESULT_DISPATCHERS = int(os.environ.get("RESULT_DISPATCHERS", "1"))
 
 class ImageDownloaderWorker(BaseWorker):
     def __init__(self, batch_size, host, input_exchange_name, input_routing_key_prefix, control_routing_key, control_exchange_name, q2_output_queue_name, replica_id, previous_stage_replicas, state_dir, snapshot_every):
         super().__init__(batch_size, host)
-        self._create_output_queue(q2_output_queue_name)
+        self._create_client_output_exchange(RESULTS_EXCHANGE, "result_dispatcher", RESULT_DISPATCHERS)
         self.q2_output_queue_name = q2_output_queue_name
         self.eof_coordinator = QueueSeqEofCoordinator(
                 replica_id=REPLICA_ID,
@@ -52,7 +54,7 @@ class ImageDownloaderWorker(BaseWorker):
             img_bytes = b""
 
         q2_projection = [self.result_query_id, name, url, img_bytes]
-        self.emit(client_id, self.q2_output_queue_name, q2_projection)
+        self.emit_by_client(client_id, RESULTS_EXCHANGE, q2_projection)
 
     def _download_image_bytes(self, img_url, max_retries=MAX_RETRIES):
         if not img_url:

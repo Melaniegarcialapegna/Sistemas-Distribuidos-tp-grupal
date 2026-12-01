@@ -116,33 +116,65 @@ class TestWatchdog(unittest.TestCase):
             replica_id=replica_id,
             total_watchdogs=total_watchdogs,
             election_timeout=election_timeout,
-            heartbeat_exchange_name="hb_ex",
             watchdog_exchange_name="wd_ex",
             initial_grace_period=initial_grace_period,
             revive_grace_period=revive_grace_period,
+            heartbeat_targets=[("127.0.0.1", 0)],
+            heartbeat_udp_port=0,
             middleware_handler=self.handler,
             docker_client=self.mock_docker,
         )
 
-    def test_start_subscribes_to_both_exchanges(self):
+    def test_start_subscribes_to_control_exchange_and_starts_udp_receiver(self):
         wd = self._create_watchdog(replica_id=1, total_watchdogs=3)
+        observed = {}
+
+        def _check_while_running():
+            observed["sock"] = wd._udp_sock
+            observed["thread"] = wd._udp_thread
+            observed["alive"] = wd._udp_thread.is_alive() if wd._udp_thread else False
+
+        self.handler.start_consuming = _check_while_running
         wd.start()
 
-        # Debe haberse suscripto al exchange fanout de heartbeats y al direct de control
-        self.assertEqual(len(self.handler.subscribed_exchanges), 2)
+        # Debe haberse suscripto solo al exchange direct de control (heartbeats van por UDP)
+        self.assertEqual(len(self.handler.subscribed_exchanges), 1)
 
-        hb_sub = self.handler.subscribed_exchanges[0]
-        self.assertEqual(hb_sub["exchange"], "hb_ex")
-        self.assertEqual(hb_sub["type"], "fanout")
-        self.assertEqual(hb_sub["queue_name"], "watchdog_hb_1")
-        self.assertTrue(hb_sub["exclusive"])
-
-        ctrl_sub = self.handler.subscribed_exchanges[1]
+        ctrl_sub = self.handler.subscribed_exchanges[0]
         self.assertEqual(ctrl_sub["exchange"], "wd_ex")
         self.assertEqual(ctrl_sub["type"], "direct")
         self.assertEqual(ctrl_sub["queue_name"], "watchdog_ctrl_1")
         self.assertEqual(ctrl_sub["routing_keys"], ["watchdog_1", "watchdog_broadcast"])
         self.assertTrue(ctrl_sub["exclusive"])
+        self.assertIsNotNone(observed.get("sock"))
+        self.assertIsNotNone(observed.get("thread"))
+        self.assertTrue(observed.get("alive"))
+        self.assertIsNone(wd._udp_sock)
+        self.assertIsNone(wd._udp_thread)
+
+    def test_udp_receiver_updates_heartbeat_and_stops_cleanly(self):
+        import socket
+        from common.heartbeat import ManualHeartbeatSender
+
+        wd = self._create_watchdog(replica_id=0, total_watchdogs=1, watchlist=["worker_0"], initial_grace_period=0.0)
+        old_ts = wd.received_heartbeats["worker_0"]
+
+        # Arrancamos solo el receptor UDP en puerto efímero
+        wd._start_udp_receiver()
+        port = wd._udp_sock.getsockname()[1]
+
+        sender = ManualHeartbeatSender(targets=[("127.0.0.1", port)], service_name="worker_0", interval=1.0)
+        try:
+            time.sleep(0.02)
+            sender.send()
+            deadline = time.time() + 1.0
+            while wd.received_heartbeats["worker_0"] == old_ts and time.time() < deadline:
+                time.sleep(0.01)
+            self.assertGreater(wd.received_heartbeats["worker_0"], old_ts)
+        finally:
+            sender.close()
+            wd.stop()
+        self.assertIsNone(wd._udp_thread)
 
     def test_startup_highest_id_becomes_leader_directly(self):
         # Replica 2 es la mayor (total_watchdogs=3)

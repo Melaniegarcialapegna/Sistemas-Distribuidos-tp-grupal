@@ -6,7 +6,7 @@ import sys
 from common import middleware, message_protocol
 from common.heartbeat import HeartbeatSender
 from common.message_protocol import internal
-from common.utils import seq_replica_index
+from common.utils import seq_replica_index, client_replica_index
 from common.message_protocol import msgtype as msg
 from common.utils import get_heartbeat_config
 
@@ -31,6 +31,7 @@ class BaseWorker(ABC):
         self.forward_empty_batches = False  
         self.seq_destinations = set() 
         self.seq_exchanges = {}  # {exchange_name: (routing_key_prefix, next_stage_replicas)}
+        self.client_exchanges = {}   # {exchange_name: (routing_key_prefix, dispatchers)}
 
     def _start_heartbeat(self):
         hb_config = get_heartbeat_config(required=False, require_service_name=True)
@@ -38,15 +39,16 @@ class BaseWorker(ABC):
             return
 
         self.heartbeat_sender = HeartbeatSender(
-            middleware_handler=self.input_handler,
+            targets=hb_config.targets,
             service_name=hb_config.service_name,
-            exchange_name=hb_config.exchange_name,
             interval=hb_config.interval,
+            middleware_handler=self.input_handler,
+            log_intervals=hb_config.log_intervals,
         )
         self.heartbeat_sender.start()
         logging.info(
-            f"[{hb_config.service_name}] HeartbeatSender started on exchange "
-            f"'{hb_config.exchange_name}' (interval={hb_config.interval}s)"
+            f"[{hb_config.service_name}] HeartbeatSender started via UDP to "
+            f"{hb_config.targets} (interval={hb_config.interval}s)"
         )
 
     def start(self):
@@ -141,8 +143,8 @@ class BaseWorker(ABC):
         try:
             for payload in batch_message.payload:
                 self.process_data(client_id, payload)
-            if self.heartbeat_sender is not None:
-                self.heartbeat_sender.maybe_send()
+                if self.heartbeat_sender is not None:
+                    self.heartbeat_sender.maybe_send()
             self._flush_pending(client_id)
         except Exception:
             self.outgoing_batches.pop(client_id, None) #descarto lo emitido a medias
@@ -183,6 +185,19 @@ class BaseWorker(ABC):
             )
 
         for exchange_name, r_keys in self.output_exchanges.items():
+            if exchange_name in self.client_exchanges:
+                # Resultados: el EOF va solo al result_dispatcher dueño del cliente (no a todos)
+                owner_rk = self._client_routing_key(client_id, exchange_name)
+                self.flush_batch(client_id, exchange_name, routing_keys=[owner_rk])
+                eof_message = msg.EOFMessageType(
+                    [self.result_query_id, str(self.eof_coordinator.replica_id)], client_id
+                )
+                self.output_handler.send(
+                    exchange_name,
+                    message_protocol.internal.TLVSerializer.serialize_message(eof_message),
+                    routing_keys=[owner_rk],
+                )
+                continue
             # En un exchange por seq el EOF lleva el total de batches (no el count), y va a todas las replicas
             carries_seq = exchange_name in self.seq_exchanges and total_batches is not None
             for rk in r_keys:
@@ -202,6 +217,11 @@ class BaseWorker(ABC):
         for queue_name in self.output_queues:
             self.flush_batch(client_id, queue_name, force=send_empty)
         for exchange_name, r_keys in self.output_exchanges.items():
+            if exchange_name in self.client_exchanges:
+                # Resultados: solo al result_dispatcher dueño del cliente, y sin batches vacios
+                owner_rk = self._client_routing_key(client_id, exchange_name)
+                self.flush_batch(client_id, exchange_name, routing_keys=[owner_rk])
+                continue
             if exchange_name in self.seq_exchanges:
                 # Solo la replica dueña del seq recibe el batch (aunque sea vacio, para que no falte ningun seq)
                 owner_rk = self._seq_routing_key(client_id, exchange_name)
@@ -236,6 +256,19 @@ class BaseWorker(ABC):
 
     def emit_by_seq(self, client_id, exchange_name, item):
         self.emit(client_id, exchange_name, item, routing_keys=[self._seq_routing_key(client_id, exchange_name)])
+
+    def _create_client_output_exchange(self, exchange_name, routing_key_prefix, dispatchers):
+        """Exchange de salida con afinidad por cliente: todos los resultados de un client_id van al mismo result_dispatcher."""
+        self._create_output_exchange(exchange_name, [f"{routing_key_prefix}_{i}" for i in range(dispatchers)])
+        self.client_exchanges[exchange_name] = (routing_key_prefix, dispatchers)
+
+    def _client_routing_key(self, client_id, exchange_name):
+        prefix, dispatchers = self.client_exchanges[exchange_name]
+        return f"{prefix}_{client_replica_index(client_id, dispatchers)}"
+
+    def emit_by_client(self, client_id, exchange_name, item):
+        self.emit(client_id, exchange_name, item,
+                  routing_keys=[self._client_routing_key(client_id, exchange_name)])
 
     def _create_queue_input_handler(self, queue_name, control_exchange_name, control_routing_key,replica_id):
         self.control_exchange_name = control_exchange_name

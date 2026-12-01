@@ -1,5 +1,6 @@
 from abc import abstractmethod
 import logging
+import time
 
 from common.base_worker.base_worker import BaseWorker
 from common.persistence import StateManager
@@ -28,11 +29,19 @@ class StatefulWorker(BaseWorker):
                     logging.debug(f"Error while closing state manager: {e}")
 
     def recover_state(self) -> None:
+        t0 = time.monotonic()
         snapshot_state, wal_deltas = self.state_manager.start()
         if snapshot_state is not None:
             self.restore_snapshot(snapshot_state)
         for delta in wal_deltas:
             self.apply_delta(delta)
+        elapsed = time.monotonic() - t0
+        logging.info(
+            "State recovery completed in %.3fs (snapshot=%s, deltas=%d)",
+            elapsed,
+            snapshot_state is not None,
+            len(wal_deltas),
+        )
 
     def visit_batch(self, batch_message):
         client_id = batch_message.from_client_id
@@ -57,7 +66,12 @@ class StatefulWorker(BaseWorker):
         try:
             self.state_manager.append(client_id, batch_id, delta)
             if self.state_manager.should_snapshot():
+                # mandamos heartbeats antes y después de crear el snapshot para evitar que el watchdog nos mate mientras hacemos I/O
+                if self.heartbeat_sender is not None:
+                    self.heartbeat_sender.maybe_send()
                 self.state_manager.create_snapshot(self.serialize_state)
+                if self.heartbeat_sender is not None:
+                    self.heartbeat_sender.maybe_send()
         except Exception:
             logging.exception("update_state falló client=%s batch_id=%r",
                             client_id, batch_id)

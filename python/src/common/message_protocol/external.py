@@ -135,20 +135,25 @@ def _recv_client_id(socket):
     client_id = external_serializer.deserialize_uint32(_recv_sized(socket, external_serializer.UINT32_SIZE))
     return client_id
 
-def _send_query_result_batch(socket, query_id, rows):
-    parts = [
-        external_serializer.serialize_uint32(MsgType.QUERY_RESULT_BATCH),
-        external_serializer.serialize_uint32(query_id),
-        external_serializer.serialize_uint32(len(rows)),
-    ]
+def encode_query_result_batch(query_id, rows):
+    parts = [external_serializer.serialize_uint32(MsgType.QUERY_RESULT_BATCH),
+             external_serializer.serialize_uint32(query_id),
+             external_serializer.serialize_uint32(len(rows))]
     for row in rows:
         data = tlv_protocol.serialize_tlv(row)
         parts.append(external_serializer.serialize_uint32(len(data)))
         parts.append(data)
-    socket.sendall(b"".join(parts))
+    return b"".join(parts)
+
+def encode_query_done(query_id):
+    return (external_serializer.serialize_uint32(MsgType.QUERY_DONE)
+            + external_serializer.serialize_uint32(query_id))
+
+def _send_query_result_batch(socket, query_id, rows):
+    socket.sendall(encode_query_result_batch(query_id, rows))
 
 def _send_query_done(socket, query_id):
-    socket.sendall(external_serializer.serialize_uint32(MsgType.QUERY_DONE) + external_serializer.serialize_uint32(query_id))
+    socket.sendall(encode_query_done(query_id))
 
 def receive_row_result(socket, size):
     row = tlv_protocol.deserialize_tlv(_recv_sized(socket, size))

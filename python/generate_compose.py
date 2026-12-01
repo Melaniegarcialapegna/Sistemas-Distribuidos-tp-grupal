@@ -595,7 +595,10 @@ def generate_watchdogs(count, watchlist, udp_port=9000, log_heartbeats=False):
     - HEARTBEAT_UDP_PORT={udp_port}{log_env}
     - WATCHDOG_EXCHANGE_NAME=watchdog_exchange
     - WATCHLIST={watchlist_str}
-    - PYTHONUNBUFFERED=1""")
+    - PYTHONUNBUFFERED=1
+    networks:
+      default:
+        ipv4_address: 172.28.1.{10 + i}""")
     return "\n\n".join(blocks)
 
 
@@ -728,6 +731,15 @@ def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count
         services.append(watchdogs_block)
 
     content = "services:\n" + "\n\n".join(services) + "\n"
+    if watchdog_count > 0:
+        content += """
+networks:
+  default:
+    ipam:
+      config:
+      - subnet: 172.28.0.0/16
+        ip_range: 172.28.0.0/24
+"""
     return content
 
 

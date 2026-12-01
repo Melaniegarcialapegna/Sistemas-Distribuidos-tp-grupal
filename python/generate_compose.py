@@ -72,10 +72,10 @@ def generate_result_dispatchers(count, wanted_queries, replicas):
         "    - CLIENT_RESPONSES_QUEUE=results_queue",
         "    - RESULTS_EXCHANGE_NAME=results_exchange",
         "    - RESULTS_ROUTING_KEY_PREFIX=result_dispatcher",
-        "    - GATEWAY_RESULTS_QUEUE_NAME=results_queue",
+        "    - CLIENT_RESPONSES_QUEUE=results_queue",
         "    - QUERIES=" + ",".join(str(q) for q in sorted(wanted_queries)),
         "    - SNAPSHOT_EVERY=1000",
-        "    - STATE_ROOT=/data/state",
+        "    - STATE_DIR=/data/state",
         "    - PYTHONUNBUFFERED=1",
     ]
     eof_replicas = {
@@ -113,7 +113,6 @@ def generate_gateway(wanted_queries, replicas, result_dispatcher_count=1):
         "    - SERVER_HOST=gateway",
         "    - SERVER_PORT=5678",
         "    - CLIENT_RESPONSES_QUEUE=results_queue",
-        "    - RESULTS_QUEUE=results_queue",
         "    - RAW_ARTICLES_QUEUE=raw_articles_queue",
         f"    - QUERIES={queries_str}",
         "    - PERSISTENCE_DIRECTORY=/data/state/gateway",
@@ -632,7 +631,10 @@ def generate_watchdogs(count, watchlist, udp_port=9000, log_heartbeats=False):
     - HEARTBEAT_UDP_PORT={udp_port}{log_env}
     - WATCHDOG_EXCHANGE_NAME=watchdog_exchange
     - WATCHLIST={watchlist_str}
-    - PYTHONUNBUFFERED=1""")
+    - PYTHONUNBUFFERED=1
+    networks:
+      default:
+        ipv4_address: 172.28.1.{10 + i}""")
     return "\n\n".join(blocks)
 
 
@@ -768,6 +770,15 @@ def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count
         services.append(watchdogs_block)
 
     content = "services:\n" + "\n\n".join(services) + "\n"
+    if watchdog_count > 0:
+        content += """
+networks:
+  default:
+    ipam:
+      config:
+      - subnet: 172.28.0.0/16
+        ip_range: 172.28.0.0/24
+"""
     return content
 
 

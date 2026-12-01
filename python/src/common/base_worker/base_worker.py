@@ -33,7 +33,9 @@ class BaseWorker(ABC):
         self.seq_exchanges = {}  # {exchange_name: (routing_key_prefix, next_stage_replicas)}
         self.client_exchanges = {}   # {exchange_name: (routing_key_prefix, dispatchers)}
 
-    def _start_heartbeat(self):
+    def _init_heartbeat(self):
+        if self.heartbeat_sender is not None:
+            return
         hb_config = get_heartbeat_config(required=False, require_service_name=True)
         if not hb_config:
             return
@@ -45,10 +47,16 @@ class BaseWorker(ABC):
             middleware_handler=self.input_handler,
             log_intervals=hb_config.log_intervals,
         )
+
+    def _start_heartbeat(self):
+        self._init_heartbeat()
+        if self.heartbeat_sender is None:
+            return
+
         self.heartbeat_sender.start()
         logging.info(
-            f"[{hb_config.service_name}] HeartbeatSender started via UDP to "
-            f"{hb_config.targets} (interval={hb_config.interval}s)"
+            f"[{self.heartbeat_sender.service_name}] HeartbeatSender started via UDP to "
+            f"{self.heartbeat_sender.targets} (interval={self.heartbeat_sender.interval}s)"
         )
 
     def start(self):
@@ -162,17 +170,17 @@ class BaseWorker(ABC):
 
     def _flush_all(self, client_id, total_batches=None):
         client_counts = self.emitted_counts.pop(client_id, {})
+        result_replica_id = (
+            self.eof_coordinator.replica_id
+            if self.eof_coordinator is not None
+            else getattr(self, "replica_id", "default")
+        )
 
         for queue_name in self.output_queues:
             self.flush_batch(client_id, queue_name)
             count = client_counts.get((queue_name, None), 0)
             if self.result_query_id is not None:
-                replica_id = (
-                    self.eof_coordinator.replica_id
-                    if self.eof_coordinator is not None
-                    else getattr(self, "replica_id", "default")
-                )
-                eof_payload = [self.result_query_id, str(replica_id)]
+                eof_payload = [self.result_query_id, str(result_replica_id)]
             elif queue_name in self.seq_destinations and total_batches is not None:
                 eof_payload = [total_batches]
             else:
@@ -190,7 +198,7 @@ class BaseWorker(ABC):
                 owner_rk = self._client_routing_key(client_id, exchange_name)
                 self.flush_batch(client_id, exchange_name, routing_keys=[owner_rk])
                 eof_message = msg.EOFMessageType(
-                    [self.result_query_id, str(self.eof_coordinator.replica_id)], client_id
+                    [self.result_query_id, str(result_replica_id)], client_id
                 )
                 self.output_handler.send(
                     exchange_name,

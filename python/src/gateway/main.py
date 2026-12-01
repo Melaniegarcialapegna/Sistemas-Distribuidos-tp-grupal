@@ -3,6 +3,7 @@ import logging
 import socket
 import signal
 import multiprocessing
+import threading
 import message_handler
 from common import middleware, message_protocol
 from common.handshake.server_handshake_performer import ServerHandshakePerformer
@@ -88,9 +89,44 @@ def handle_client_request(client_socket, message_handler_inst, lock):
         raw_queue.close()
 
 
-def handle_client_response(client_list):
+def handle_client_response(client_list, reconnect_queue):
     responses_queue = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, CLIENT_RESPONSES_QUEUE)
     forwarder = ResponseForwarder(client_list, RESPONSES_STATE_DIR, SNAPSHOT_EVERY)
+    stopping = False
+
+    def _stop_handler(signum, frame):
+        nonlocal stopping
+        if stopping:
+            return
+        stopping = True
+        logging.info("Signal received in gateway response handler, stopping...")
+        try:
+            responses_queue.request_stop_consuming()
+        except Exception as e:
+            logging.debug(f"Error stopping response consumer: {e}")
+        try:
+            reconnect_queue.put(None)
+        except Exception:
+            pass
+
+    signal.signal(signal.SIGTERM, _stop_handler)
+    signal.signal(signal.SIGINT, _stop_handler)
+
+    def _listen_reconnects():
+        while not stopping:
+            try:
+                client_id = reconnect_queue.get()
+            except (EOFError, BrokenPipeError, OSError):
+                break
+            if client_id is None or stopping:
+                break
+            try:
+                responses_queue.schedule_callback(lambda cid=client_id: forwarder.flush_client(cid))
+            except Exception as e:
+                logging.debug(f"Error scheduling flush for client {client_id}: {e}")
+
+    listener_thread = threading.Thread(target=_listen_reconnects, daemon=True)
+    listener_thread.start()
 
     def _forward_response(message, ack, nack):
         try:
@@ -100,10 +136,18 @@ def handle_client_response(client_list):
         ack()
 
     try:
-        responses_queue.start_consuming(_forward_response)
+        if not stopping:
+            responses_queue.start_consuming(_forward_response)
     except Exception as e:
-        logging.exception(e)
+        if not stopping:
+            logging.exception(e)
     finally:
+        stopping = True
+        try:
+            reconnect_queue.put(None)
+        except Exception:
+            pass
+        listener_thread.join(timeout=2.0)
         forwarder.close()
         responses_queue.close()
 
@@ -133,9 +177,12 @@ def main():
     try:
         with multiprocessing.Manager() as manager:
             client_list = manager.list()  # proxy compartido entre procesos
+            reconnect_queue = manager.Queue()
             sigterm_received = manager.Value("c_short", 0)
             with multiprocessing.Pool(processes=os.process_cpu_count()) as processes_pool:
-                response_task = processes_pool.apply_async(handle_client_response, (client_list,))
+                response_task = processes_pool.apply_async(
+                    handle_client_response, (client_list, reconnect_queue)
+                )
 
                 if hb_config:
                     heartbeat_sender = ManualHeartbeatSender(
@@ -145,84 +192,91 @@ def main():
                         log_intervals=hb_config.log_intervals,
                     )
 
-                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server_socket:
-                    server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                    if hb_config:
-                        server_socket.settimeout(hb_config.interval)
-                    logging.info("Listening to connections")
-                    server_socket.bind((SERVER_HOST, SERVER_PORT))
-                    server_socket.listen()
-                    signal_handler = lambda signum, frame: handle_sigterm(
-                        server_socket, client_list, sigterm_received
-                    )
-                    signal.signal(signal.SIGTERM, signal_handler)
-                    signal.signal(signal.SIGINT, signal_handler)
+                try:
+                    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server_socket:
+                        server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                        if hb_config:
+                            server_socket.settimeout(hb_config.interval)
+                        logging.info("Listening to connections")
+                        server_socket.bind((SERVER_HOST, SERVER_PORT))
+                        server_socket.listen()
+                        signal_handler = lambda signum, frame: handle_sigterm(
+                            server_socket, client_list, sigterm_received
+                        )
+                        signal.signal(signal.SIGTERM, signal_handler)
+                        signal.signal(signal.SIGINT, signal_handler)
 
-                    while True:
-                        if response_task.ready():
-                            try:
-                                response_task.get(timeout=0)
-                            except Exception:
-                                logging.exception("handle_client_response process terminated with exception")
-                            else:
-                                logging.error("handle_client_response process terminated unexpectedly")
-                            return 1
-                        if heartbeat_sender is not None:
-                            heartbeat_sender.maybe_send()
-
-                        try:
-                            client_socket, _ = server_socket.accept()
-                        except socket.timeout:
-                            if sigterm_received.value != 0:
-                                return 0
-                            continue
-                        except socket.error:
-                            if sigterm_received.value == 0:
-                                logging.error("The connection with the client was lost")
+                        while True:
+                            if response_task.ready():
+                                try:
+                                    response_task.get(timeout=0)
+                                except Exception:
+                                    logging.exception("handle_client_response process terminated with exception")
+                                else:
+                                    logging.error("handle_client_response process terminated unexpectedly")
                                 return 1
-                            return 0
-                        except Exception as e:
-                            logging.error(e)
-                            return 2
+                            if heartbeat_sender is not None:
+                                heartbeat_sender.maybe_send()
 
-                        try:
-                            logging.info("A client has connected")
-                            client_id = ServerHandshakePerformer(
-                                client_socket, client_id_generator
-                            ).perform_handshake()
-                            logging.info(f"Handshake completed with client_id: {client_id}")
-                        except Exception as e:
-                            logging.warning(f"Handshake failed: {e}")
-                            _close_socket(client_socket)
-                            continue
+                            try:
+                                client_socket, _ = server_socket.accept()
+                            except socket.timeout:
+                                if sigterm_received.value != 0:
+                                    return 0
+                                continue
+                            except socket.error:
+                                if sigterm_received.value == 0:
+                                    logging.error("The connection with the client was lost")
+                                    return 1
+                                return 0
+                            except Exception as e:
+                                logging.error(e)
+                                return 2
 
-                        if client_id > last_client_id:
-                            last_client_id = client_id
-                            _record_state(
-                                client_id_state_manager,
+                            try:
+                                logging.info("A client has connected")
+                                client_id = ServerHandshakePerformer(
+                                    client_socket, client_id_generator
+                                ).perform_handshake()
+                                logging.info(f"Handshake completed with client_id: {client_id}")
+                            except Exception as e:
+                                logging.warning(f"Handshake failed: {e}")
+                                _close_socket(client_socket)
+                                continue
+
+                            if client_id > last_client_id:
+                                last_client_id = client_id
+                                _record_state(
+                                    client_id_state_manager,
+                                    client_id,
+                                    client_id,
+                                    {"last_client_id": last_client_id},
+                                    lambda: {"last_client_id": last_client_id},
+                                )
+                            else:
+                                for i in range(len(client_list) - 1, -1, -1):
+                                    if client_list[i][0].client_id == client_id:
+                                        old_sock = client_list[i][1]
+                                        client_list.pop(i)
+                                        _close_socket(old_sock)
+
+                            message_handler_instance = message_handler.MessageHandler(
                                 client_id,
-                                client_id,
-                                {"last_client_id": last_client_id},
-                                lambda: {"last_client_id": last_client_id},
+                                state_dir=os.path.join(REQUESTS_STATE_DIR, f"client_{client_id}"),
+                                snapshot_every=SNAPSHOT_EVERY,
                             )
-                        else:
-                            for i in range(len(client_list) - 1, -1, -1):
-                                if client_list[i][0].client_id == client_id:
-                                    old_sock = client_list[i][1]
-                                    client_list.pop(i)
-                                    _close_socket(old_sock)
-
-                        message_handler_instance = message_handler.MessageHandler(
-                            client_id,
-                            state_dir=os.path.join(REQUESTS_STATE_DIR, f"client_{client_id}"),
-                            snapshot_every=SNAPSHOT_EVERY,
-                        )
-                        lock = manager.Lock()
-                        client_list.append([message_handler_instance, client_socket, lock])
-                        processes_pool.apply_async(
-                            handle_client_request,
-                            (client_socket, message_handler_instance, lock),
-                        )
+                            lock = manager.Lock()
+                            client_list.append([message_handler_instance, client_socket, lock])
+                            reconnect_queue.put(client_id)
+                            processes_pool.apply_async(
+                                handle_client_request,
+                                (client_socket, message_handler_instance, lock),
+                            )
+                finally:
+                    try:
+                        reconnect_queue.put(None)
+                    except Exception:
+                        pass
     finally:
         if heartbeat_sender is not None:
             try:

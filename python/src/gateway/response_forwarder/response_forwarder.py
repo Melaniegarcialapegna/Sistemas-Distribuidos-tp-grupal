@@ -1,3 +1,4 @@
+import base64
 import logging
 from pathlib import Path
 
@@ -10,14 +11,15 @@ class ResponseForwarder:
     Escribe en el socket del cliente los mensajes que deja el result_dispatcher (ya en el formato del cliente)
     y descarta los que ya entrego: cada mensaje trae un id (key) y se guarda cuales se mandaron por cliente.
 
-    state_dir hace que ese registro sobreviva a una caida del gateway: al levantar, un mensaje reentregado
-    por el broker que ya se habia mandado se descarta en vez de llegarle de nuevo al cliente.
+    Si el cliente esta temporalmente desconectado (ej. reconectando tras una caida del gateway), encola los
+    mensajes en _pending en orden FIFO y los persiste en el WAL para entregarlos apenas reconecte.
     """
 
     def __init__(self, client_list, state_dir=None, snapshot_every=1000):
         self.client_list = client_list  # proxy compartido: [[handler, socket, lock], ...]
         self._clients = {}              # {client_id: (socket, lock)}
         self._delivered = {}            # {client_id: {key}}
+        self._pending = {}              # {client_id: [(raw, final, key), ...]}
         self._finished = set()          # clientes a los que ya se les mando todo
         self._wal = StateManager(Path(state_dir), snapshot_every) if state_dir else None
         self._recover()
@@ -27,13 +29,60 @@ class ResponseForwarder:
         client_id = message.from_client_id
         raw, final, key = message.payload[0], bool(message.payload[1]), message.payload[2]
 
-        if client_id in self._finished or key in self._delivered.get(client_id, ()):
+        if (
+            client_id in self._finished
+            or key in self._delivered.get(client_id, ())
+            or self._is_pending(client_id, key)
+        ):
             logging.info(f"Client {client_id}: duplicado {key} descartado")
             return
 
-        if not self._send(client_id, raw):
-            return  # cliente caido: no se le reenvia nada
+        if client_id in self._pending:
+            self.flush_client(client_id)
 
+        if client_id in self._pending or not self._send(client_id, raw):
+            self._enqueue_pending(client_id, raw, final, key)
+            return
+
+        self._mark_sent(client_id, key, final)
+
+    def flush_client(self, client_id):
+        # Invalida la cache de socket por si el cliente reconecto con un socket nuevo
+        self._clients.pop(client_id, None)
+        queue = self._pending.get(client_id)
+        if not queue:
+            return
+
+        while queue:
+            raw, final, key = queue[0]
+            if not self._send(client_id, raw):
+                break
+            queue.pop(0)
+            self._mark_sent(client_id, key, final)
+            if final:
+                return
+
+        if not queue:
+            self._pending.pop(client_id, None)
+
+    def _is_pending(self, client_id, key):
+        return any(k == key for _, _, k in self._pending.get(client_id, ()))
+
+    def _enqueue_pending(self, client_id, raw, final, key):
+        self._pending.setdefault(client_id, []).append((raw, final, key))
+        self._persist(
+            client_id,
+            f"p:{key}",
+            {
+                "op": "pending",
+                "client_id": client_id,
+                "key": key,
+                "final": bool(final),
+                "raw": base64.b64encode(raw).decode("ascii"),
+            },
+        )
+
+    def _mark_sent(self, client_id, key, final):
         # Se anota DESPUES de enviar: si cae justo en el medio se reenvia (nunca se pierde un resultado)
         self._delivered.setdefault(client_id, set()).add(key)
         self._persist(client_id, key, {"op": "sent", "client_id": client_id, "key": key})
@@ -43,7 +92,7 @@ class ResponseForwarder:
     def _send(self, client_id, raw):
         client = self._find_client(client_id)
         if client is None:
-            logging.warning(f"Client {client_id} is not connected: response dropped")
+            logging.warning(f"Client {client_id} is not connected: response buffered")
             return False
         client_socket, lock = client
         try:
@@ -58,6 +107,7 @@ class ResponseForwarder:
     def _finish(self, client_id):
         self._finished.add(client_id)
         self._delivered.pop(client_id, None)
+        self._pending.pop(client_id, None)
         self._persist(client_id, "finished", {"op": "finished", "client_id": client_id})
         self._clients.pop(client_id, None)
         for i in range(len(self.client_list) - 1, -1, -1):
@@ -82,13 +132,34 @@ class ResponseForwarder:
         if snapshot is not None:
             self._finished = set(snapshot.get("finished", []))
             self._delivered = {c: set(keys) for c, keys in snapshot.get("delivered", [])}
+            self._pending = {
+                c: [(base64.b64decode(raw_b64), bool(final), key) for raw_b64, final, key in items]
+                for c, items in snapshot.get("pending", [])
+            }
         for delta in deltas:
             client_id = delta["client_id"]
-            if delta["op"] == "finished":
+            op = delta["op"]
+            if op == "finished":
                 self._finished.add(client_id)
                 self._delivered.pop(client_id, None)
+                self._pending.pop(client_id, None)
             elif client_id not in self._finished:
-                self._delivered.setdefault(client_id, set()).add(delta["key"])
+                if op == "pending":
+                    key = delta["key"]
+                    if key not in self._delivered.get(client_id, ()) and not self._is_pending(client_id, key):
+                        self._pending.setdefault(client_id, []).append(
+                            (base64.b64decode(delta["raw"]), bool(delta["final"]), key)
+                        )
+                else:
+                    key = delta["key"]
+                    self._delivered.setdefault(client_id, set()).add(key)
+                    pending = self._pending.get(client_id)
+                    if pending:
+                        remaining = [item for item in pending if item[2] != key]
+                        if remaining:
+                            self._pending[client_id] = remaining
+                        else:
+                            self._pending.pop(client_id, None)
 
     def close(self):
         if self._wal is not None:
@@ -99,6 +170,10 @@ class ResponseForwarder:
         return {
             "finished": list(self._finished),
             "delivered": [[c, sorted(keys)] for c, keys in self._delivered.items()],
+            "pending": [
+                [c, [[base64.b64encode(raw).decode("ascii"), final, key] for raw, final, key in items]]
+                for c, items in self._pending.items()
+            ],
         }
 
     def _persist(self, client_id, key, delta):

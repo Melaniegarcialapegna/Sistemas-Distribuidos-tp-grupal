@@ -592,9 +592,11 @@ def generate_average_filters(count, tokenizer_replicas, sum_join_amount):
     - RESULTS_QUEUE_NAME=results_queue
     - TOKENIZER_REPLICAS={tokenizer_replicas}
     - SUM_JOIN_AMOUNT={sum_join_amount}
+    - STATE_ROOT=/data/state
     - STORE_PATH={store_path}
     - PYTHONUNBUFFERED=1
     volumes:
+    - ./state/average_filter_{i}:/data/state/average_filter_{i}
     - ./state/average_filter_{i}:{store_path}""")
     return "\n\n".join(blocks)
 

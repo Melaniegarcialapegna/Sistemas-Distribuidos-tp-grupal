@@ -139,7 +139,7 @@ class TLVDeserializer:
         if entry is None:
             raise ValueError(f"Unknown type byte: {type_byte}")
         deserializer, msg_cls = entry
-        return deserializer(msg_cls, data)
+        return deserializer(msg_cls, memoryview(data))
 
     @staticmethod
     def deserialize(message):

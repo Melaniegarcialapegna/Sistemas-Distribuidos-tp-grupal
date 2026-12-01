@@ -19,7 +19,7 @@ def deserialize_uint32(b):
 
 
 def deserialize_string(b):
-    return b.decode("utf-8")
+    return str(b, "utf-8")
 
 
 def serialize_string(s):

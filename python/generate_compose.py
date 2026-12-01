@@ -45,6 +45,8 @@ NODE_ORDER = [
     "AVERAGE_FILTER",
 ]
 
+CLIENT_RESPONSES_QUEUE = "client_responses_queue"
+
 
 def generate_rabbitmq():
     return """  rabbitmq:
@@ -69,10 +71,9 @@ def generate_result_dispatchers(count, wanted_queries, replicas):
     blocks = []
     env = [
         "    - RABBITMQ_HOST=rabbitmq",
-        "    - CLIENT_RESPONSES_QUEUE=results_queue",
+        f"    - CLIENT_RESPONSES_QUEUE={CLIENT_RESPONSES_QUEUE}",
         "    - RESULTS_EXCHANGE_NAME=results_exchange",
         "    - RESULTS_ROUTING_KEY_PREFIX=result_dispatcher",
-        "    - CLIENT_RESPONSES_QUEUE=results_queue",
         "    - QUERIES=" + ",".join(str(q) for q in sorted(wanted_queries)),
         "    - SNAPSHOT_EVERY=1000",
         "    - STATE_DIR=/data/state",
@@ -112,7 +113,7 @@ def generate_gateway(wanted_queries, replicas, result_dispatcher_count=1):
         "    - PYTHONUNBUFFERED=1",
         "    - SERVER_HOST=gateway",
         "    - SERVER_PORT=5678",
-        "    - CLIENT_RESPONSES_QUEUE=results_queue",
+        f"    - CLIENT_RESPONSES_QUEUE={CLIENT_RESPONSES_QUEUE}",
         "    - RAW_ARTICLES_QUEUE=raw_articles_queue",
         f"    - QUERIES={queries_str}",
         "    - PERSISTENCE_DIRECTORY=/data/state/gateway",
@@ -706,10 +707,8 @@ def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count
 
     services = []
     services.append(generate_clients(client_count, wanted_queries, client_depends, row_batch_size=row_batch_size, input_files=inputs))
-    result_dispatcher_count = replicas.get("RESULT_DISPATCHER", 1)
     services.append(generate_gateway(wanted_queries, replicas, result_dispatcher_count))
     services.append(generate_rabbitmq())
-    result_dispatcher_count = replicas.get("RESULT_DISPATCHER", 1)
     services.append(generate_result_dispatchers(result_dispatcher_count, wanted_queries, replicas))
 
     if "ARTICLE_SPLITTER" in needed_nodes:
@@ -759,7 +758,11 @@ def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count
     heartbeat_targets = ",".join(f"watchdog_{i}:9000" for i in range(watchdog_count))
     if heartbeat_targets:
         services[1] = inject_worker_heartbeat_env(services[1], heartbeat_targets, log_heartbeats=log_heartbeats)
-        services[3:] = [inject_worker_heartbeat_env(s, heartbeat_targets, log_heartbeats=log_heartbeats) for s in services[3:]]
+        services[3:] = [
+            inject_worker_heartbeat_env(s, heartbeat_targets, log_heartbeats=log_heartbeats)
+            for s in services[3:]
+        ]
+
     services[3:] = [
         inject_result_affinity_env(s, result_dispatcher_count)
         for s in services[3:]

@@ -2,10 +2,12 @@ import logging
 from common import message_protocol
 
 class InputStream:
-    def __init__(self, name,coordinator, process_data):
+    def __init__(self, name, coordinator, process_data, sequence_aware=False):
         self.name = name
         self.coordinator = coordinator
         self._process_data = process_data
+        self.sequence_aware = sequence_aware
+        self.current_batch_id = None
 
     def handle_message(self, raw,ack,nack):
         try:
@@ -18,15 +20,32 @@ class InputStream:
 
     # Vuelvo a definir los visitors
     def visit_data(self, data_message):
+        if self.sequence_aware:
+            raise ValueError(f"[{self.name}] Expected a batch with a sequence ID")
         self._process_data(data_message.from_client_id, data_message.payload)
         self.coordinator.on_data_processed(data_message.from_client_id, 1)
  
     def visit_batch(self, batch_message):
-        for payload in batch_message.payload:
-            self._process_data(batch_message.from_client_id, payload)
-        self.coordinator.on_data_processed(
-            batch_message.from_client_id, len(batch_message.payload)
-        )
+        client_id = batch_message.from_client_id
+        batch_id = batch_message.batch_id
+        self.current_batch_id = batch_id
+        try: 
+            if self.sequence_aware:
+                if self.coordinator.already_processed(client_id, batch_id):
+                    self.coordinator.on_batch_processed(client_id, batch_id)
+                    return
+                for payload in batch_message.payload:
+                    self._process_data(client_id, payload)
+                self.coordinator.on_batch_processed(client_id, batch_id)
+                return
+
+            for payload in batch_message.payload:
+                self._process_data(batch_message.from_client_id, payload)
+            self.coordinator.on_data_processed(
+                batch_message.from_client_id, len(batch_message.payload)
+            )
+        finally:
+            self.current_batch_id = None
  
     def visit_eof(self, eof_message):
         self.coordinator.on_eof(eof_message.from_client_id, eof_message.payload[0])

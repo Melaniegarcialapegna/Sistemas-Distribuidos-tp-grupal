@@ -35,12 +35,17 @@ class JoinTop20Worker(StatefulWorker):
         routing_keys = [f"{input_exchange_prefix}_{replica_id}"]
         self._create_exchange_input_handler(input_exchange_name, routing_keys,replica_id)
         self.top_size = top_size
+        self.replica_id = replica_id
         self.result_query_id = Query.Q4
+        self.data = {}  # {client_id: [current_top_20]}
+        self.seen_replicas = {}  # {client_id: set(replica_id)}
+        self._pending_deltas = {}  # {client_id: persisted top and replica IDs}
 
     def process_data(self, client_id, message):
-        # Base worker llama a este metodo sobre cada articulo dentro del batch
-        # message es una lista con los parametros necesarios para esta etapa del articulo
-        partial_top = message[0]  # message es una lista con un solo elemento: la lista de WordItem
+        partial_top, counter_replica_id = message
+        counter_replica_id = str(counter_replica_id)
+        if self._already_processed(client_id, counter_replica_id):
+            return
         new_top = []
         i, j = 0, 0
         # Metemos los elementos entre ambos arreglos en orden descendente
@@ -59,27 +64,47 @@ class JoinTop20Worker(StatefulWorker):
         while j < len(partial_top) and len(new_top) < self.top_size:
             new_top.append(partial_top[j])
             j += 1
+
         self.data[client_id] = new_top
-        self._pending_deltas[client_id] = self._serialize_top(new_top)
+        seen_replicas = self.seen_replicas.setdefault(client_id, set())
+        seen_replicas.add(counter_replica_id)
+        self._pending_deltas[client_id] = {
+            "top": self._serialize_top(new_top),
+            "seen_replicas": sorted(seen_replicas),
+        }
 
     def _on_barrier(self, client_id):
         logging.info(f"Client {client_id}: barrier reached, flushing data")
         top_20 = self.data.pop(client_id, []) # Obtenemos y eliminamos los datos del cliente, nos devuelve un arreglo de WordItem
         self.emit_by_client(client_id, RESULTS_EXCHANGE, [self.result_query_id, top_20])
+        self.seen_replicas.pop(client_id, None)
+        self._pending_deltas.pop(client_id, None)
         self._flush_all(client_id)
         self.update_state(client_id, "done", {"op": "client_done", "client_id": client_id})
 
     def serialize_state(self):
+        client_ids = set(self.data) | set(self.seen_replicas)
         return {
-            str(client_id): self._serialize_top(top)
-            for client_id, top in self.data.items()
+            str(client_id): {
+                "top": self._serialize_top(self.data.get(client_id, [])),
+                "seen_replicas": sorted(self.seen_replicas.get(client_id, set())),
+            }
+            for client_id in client_ids
         }
 
     def restore_snapshot(self, state):
-        self.data = {
-            int(client_id): self._deserialize_top(top)
-            for client_id, top in state.items()
-        }
+        self.data = {}
+        self.seen_replicas = {}
+        for client_id, entry in state.items():
+            client_id = int(client_id)
+            if isinstance(entry, dict):
+                top = entry.get("top", [])
+                replicas = entry.get("seen_replicas", [])
+            else:
+                top = entry
+                replicas = []
+            self.data[client_id] = self._deserialize_top(top)
+            self.seen_replicas[client_id] = {str(replica_id) for replica_id in replicas}
         self._pending_deltas.clear()
 
     def apply_delta(self, delta):
@@ -87,19 +112,24 @@ class JoinTop20Worker(StatefulWorker):
         operation = delta.get("op")
         if operation == "client_done":
             self.data.pop(client_id, None)
+            self.seen_replicas.pop(client_id, None)
             self._pending_deltas.pop(client_id, None)
         elif operation == "batch_update":
             self.data[client_id] = self._deserialize_top(delta["top"])
+            self.seen_replicas[client_id] = {
+                str(replica_id)
+                for replica_id in delta.get("seen_replicas", [])
+            }
 
     def build_batch_delta(self, client_id):
-        top = self._pending_deltas.pop(client_id, None)
-        if top is None:
+        client_delta = self._pending_deltas.pop(client_id, None)
+        if client_delta is None:
             return None
 
         return {
             "op": "batch_update",
             "client_id": client_id,
-            "top": top,
+            **client_delta,
         }
 
     @staticmethod
@@ -115,6 +145,9 @@ class JoinTop20Worker(StatefulWorker):
             WordItem(word, eng_count, fre_count)
             for word, eng_count, fre_count in top
         ]
+
+    def _already_processed(self, client_id, replica_id):
+        return replica_id in self.seen_replicas.get(client_id, set())
 
 def main():
     logging.basicConfig(level=logging.INFO)

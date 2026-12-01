@@ -42,26 +42,29 @@ class WordCounterWorker(StatefulWorker):
         routing_keys = [f"{input_exchange_prefix}_{replica_id}"]
         self._create_exchange_input_handler(input_exchange_name, routing_keys,replica_id)
         self.result_query_id = Query.Q3
-        self.data = {}  # Diccionario para almacenar los datos por cliente_id {client_id: {word: [word_count, sent]}}
+        self.data = {}  # Diccionario para almacenar los datos por cliente_id {client_id: {word: [word_count, sent, set(article_id)]}}
         self._pending_deltas = {} # {client_id: {word: {"eng": int, "fre": int, "sent": bool}}}
+        self.replica_id = replica_id
 
-    def _accumulate_word(self, client_id, word, in_language):
+    def _accumulate_word(self, client_id, word, in_language, article_id):
         word_item = WordItem.create_in_language_word_count(word, in_language)
         entry = self.data.setdefault(client_id, {}).setdefault(
-            word, [WordItem(word, 0, 0), False]
+            word, [WordItem(word, 0, 0), False, set()]
         )
         entry[0] = entry[0] + word_item
+        entry[2].add(article_id)
         return entry, word_item.eng_count, word_item.fre_count
 
     def process_data(self, client_id, message):
         # Base worker llama a este metodo sobre cada articulo dentro del batch
         # message es una lista con los parametros necesarios para esta etapa del articulo
-        word, in_language = message
-        entry, eng_count, fre_count = self._accumulate_word(client_id, word, in_language)
+        word, in_language, article_id = message
+        if self._already_processed(client_id, word, article_id): return
+        entry, eng_count, fre_count = self._accumulate_word(client_id, word, in_language, article_id)
         if (not entry[1]) and entry[0].intersection_reached():
             entry[1] = True
             self.emit_by_client(client_id, RESULTS_EXCHANGE, [self.result_query_id, word])
-        self._record_batch_delta(client_id, word, eng_count, fre_count, entry[1])
+        self._record_batch_delta(client_id, word, eng_count, fre_count, entry[1], article_id)
 
     def _on_barrier(self, client_id):
         logging.info(f"Client {client_id}: barrier reached, flushing data")
@@ -72,7 +75,12 @@ class WordCounterWorker(StatefulWorker):
         client_id_bytes = client_id.to_bytes((client_id.bit_length() + 7) // 8 or 1, "big")
         routing_key = f"{self.top_exchange_rk_prefix}_{fnv1a_32(client_id_bytes) % self.next_stage_replicas}" # Calculamos el routing key para enviar al top_queue
 
-        self.emit(client_id, self.top_exchange_name, [sorted_counts], routing_keys=[routing_key]) # Enviamos los top k al top_queue
+        self.emit(
+            client_id,
+            self.top_exchange_name,
+            [sorted_counts, str(self.replica_id)],
+            routing_keys=[routing_key],
+        )
 
         self._flush_all(client_id)
         self.update_state(client_id, "done", {"op": "client_done", "client_id": client_id})
@@ -80,7 +88,7 @@ class WordCounterWorker(StatefulWorker):
     def serialize_state(self):
         return {
             str(client_id): {
-                word: [entry[0].eng_count, entry[0].fre_count, entry[1]]
+                word: [entry[0].eng_count, entry[0].fre_count, entry[1], list(entry[2])]
                 for word, entry in words.items()
             }
             for client_id, words in self.data.items()
@@ -89,7 +97,7 @@ class WordCounterWorker(StatefulWorker):
     def restore_snapshot(self, state):
         self.data = {
             int(client_id): {
-                word: [WordItem(word, counts[0], counts[1]), counts[2]]
+                word: [WordItem(word, counts[0], counts[1]), counts[2], set(counts[3])]
                 for word, counts in words.items()
             }
             for client_id, words in state.items()
@@ -101,21 +109,25 @@ class WordCounterWorker(StatefulWorker):
         client_id = delta["client_id"]
         if op == "client_done":
             self.data.pop(client_id, None)
+            self._pending_deltas.pop(client_id, None)
         elif op == "batch_update":
             client_data = self.data.setdefault(client_id, {})
-            for word, (eng_delta, fre_delta, sent) in delta["words"].items():
-                entry = client_data.setdefault(word, [WordItem(word, 0, 0), False])
+            for word, (eng_delta, fre_delta, sent, articles) in delta["words"].items():
+                entry = client_data.setdefault(word, [WordItem(word, 0, 0), False, set()])
                 entry[0] = entry[0] + WordItem(word, eng_delta, fre_delta)
                 entry[1] = entry[1] or sent
+                entry[2].update(articles)
 
-    def _record_batch_delta(self, client_id, word, eng_inc, fre_inc, sent):
+    def _record_batch_delta(self, client_id, word, eng_inc, fre_inc, sent, article_id):
         client_delta = self._pending_deltas.setdefault(client_id, {})
         word_delta = client_delta.setdefault(
-            word, {"eng": 0, "fre": 0, "sent": False}
+            word, {"eng": 0, "fre": 0, "sent": False, "articles": set()}
         )
         word_delta["eng"] += eng_inc
         word_delta["fre"] += fre_inc
         word_delta["sent"] = word_delta["sent"] or sent
+        word_delta["articles"].add(article_id)
+
 
     def build_batch_delta(self, client_id):
         client_delta = self._pending_deltas.pop(client_id, None)
@@ -126,10 +138,16 @@ class WordCounterWorker(StatefulWorker):
             "op": "batch_update",
             "client_id": client_id,
             "words": {
-                word: [vals["eng"], vals["fre"], vals["sent"]]
+                word: [vals["eng"], vals["fre"], vals["sent"], list(vals["articles"])]
                 for word, vals in client_delta.items()
             },
         }
+
+    def _already_processed(self, client_id, word, article_id):
+        entry = self.data.get(client_id, {}).get(word)
+        if entry is None:
+            return False
+        return article_id in entry[2]
 
 def main():
     logging.basicConfig(level=logging.INFO)

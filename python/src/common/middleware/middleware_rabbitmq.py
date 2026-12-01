@@ -79,6 +79,10 @@ class MessageMiddlewareRabbitMQ:
         
         self.connection.add_callback_threadsafe(self.stop_consuming)
 
+    def schedule_callback(self, callback):
+        if self.connection and self.connection.is_open:
+            self.connection.add_callback_threadsafe(callback)
+
     def close(self):
         try:
             if hasattr(self, "consuming") and self.consuming:

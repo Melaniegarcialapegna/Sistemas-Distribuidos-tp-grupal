@@ -7,6 +7,8 @@ from common import middleware
 from common.message_protocol.internal import TLVSerializer
 from common.message_protocol.msgtype import DataMessageType
 from result_dispatcher import ResultDispatcher
+from common import utils
+from common.heartbeat.heartbeat_sender import HeartbeatSender
 
 HOST = os.environ["RABBITMQ_HOST"]
 RESULTS_EXCHANGE_NAME = os.environ["RESULTS_EXCHANGE_NAME"]
@@ -16,7 +18,7 @@ REPLICA_ID = os.environ.get("REPLICA_ID", "0")
 DISPATCHER_INDEX = int(os.environ.get("DISPATCHER_INDEX", REPLICA_ID))  
 QUERIES = [int(q) for q in os.environ.get("QUERIES", "1,2,3,4,5").split(",") if q.strip()]
 EXPECTED_EOFS = {q: int(os.environ.get(f"Q{q}_EOF_EXPECTED", "1")) for q in QUERIES}
-DEDUP_QUERIES = [int(q) for q in os.environ.get("DEDUP_QUERIES", "1,2").split(",") if q.strip()]
+DEDUP_QUERIES = [int(q) for q in os.environ.get("DEDUP_QUERIES", "1,2,5").split(",") if q.strip()]
 STATE_DIR = os.environ.get("STATE_DIR")
 SNAPSHOT_EVERY = int(os.environ.get("SNAPSHOT_EVERY", "500"))
 
@@ -35,6 +37,7 @@ class ResultDispatcherService:
             queue_name=f"{RESULTS_EXCHANGE_NAME}_{DISPATCHER_INDEX}",
         )
         self._stopping = False
+        self.heartbeat_sender = None
         signal.signal(signal.SIGTERM, self._on_signal)
         signal.signal(signal.SIGINT, self._on_signal)
 
@@ -45,6 +48,8 @@ class ResultDispatcherService:
         self.output_handler.send(CLIENT_RESPONSES_QUEUE, TLVSerializer.serialize_message(message))
 
     def _on_message(self, message, ack, nack):
+        if self.heartbeat_sender is not None:
+            self.heartbeat_sender.maybe_send()
         try:
             self.dispatcher.handle(message)
             ack()
@@ -52,11 +57,32 @@ class ResultDispatcherService:
             logging.exception(f"Error while dispatching results: {e}")
             nack()
 
+    def _start_heartbeat(self):
+        hb_config = utils.get_heartbeat_config(required=False, require_service_name=True)
+        if not hb_config:
+            return
+
+        self.heartbeat_sender = HeartbeatSender(
+            targets=hb_config.targets,
+            service_name=hb_config.service_name,
+            interval=hb_config.interval,
+            middleware_handler=self.input_handler,
+            log_intervals=hb_config.log_intervals,
+        )
+        self.heartbeat_sender.start()
+        logging.info(
+            f"[{hb_config.service_name}] HeartbeatSender started via UDP to "
+            f"{hb_config.targets} (interval={hb_config.interval}s)"
+        )
+    
+
     def start(self):
         try:
             self.dispatcher.recover()
-            logging.info(f"result_dispatcher {DISPATCHER_INDEX} dueño de los clientes con client_replica_index(client_id, D) == {DISPATCHER_INDEX}")
-            self.input_handler.start_consuming()
+            if not self._stopping:
+                self._start_heartbeat()
+                logging.info(f"result_dispatcher {DISPATCHER_INDEX} dueño de los clientes con client_replica_index(client_id, D) == {DISPATCHER_INDEX}")
+                self.input_handler.start_consuming()
         except Exception as e:
             if not self._stopping:
                 logging.exception(f"Error while consuming results: {e}")
@@ -65,6 +91,13 @@ class ResultDispatcherService:
 
     def stop(self):
         self.dispatcher.close()
+        if self.heartbeat_sender is not None:
+            try:
+                self.heartbeat_sender.stop()
+            except Exception as e:
+                logging.debug(f"Error while stopping heartbeat sender: {e}")
+            finally:
+                self.heartbeat_sender = None
         for handler in (self.input_handler, self.output_handler):
             try:
                 handler.close()
@@ -76,8 +109,12 @@ class ResultDispatcherService:
             return
         self._stopping = True
         logging.info(f"Received signal {signum}, stopping result_dispatcher...")
-        self.stop()
-        sys.exit(0)
+        try:
+            self.input_handler.stop_consuming()
+        except Exception as e:
+            logging.debug(f"Error while stopping consuming on signal: {e}")
+            self.stop()
+            sys.exit(0)
 
 
 def main():

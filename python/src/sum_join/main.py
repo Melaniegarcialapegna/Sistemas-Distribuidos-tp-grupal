@@ -24,6 +24,7 @@ class SumJoinWorker(StatefulWorker):
     ):
         super().__init__(batch_size, host, state_dir, snapshot_every)
         self.totals = {} #{client_id: [total_len, total_abstracts]}
+        self.seen_replicas = {} #{client_id: set(replica_id)}
         self._pending_deltas = {}  # {client_id: [len_inc, abstracts_inc]}
         self.average_exchange = average_exchange
         self.average_routing_keys = [f"{AVERAGE_KEY_PREFIX}_{i}" for i in range(average_filter_amount)]
@@ -38,11 +39,15 @@ class SumJoinWorker(StatefulWorker):
         self._create_exchange_input_handler(sum_join_exchange, [f"{SUM_JOIN_KEY_PREFIX}_{replica_id}"],replica_id)
 
     def process_data(self, client_id, message):
-        partial_len, partial_abstracts = message
+        partial_len, partial_abstracts, replica_id = message
+        replica_id = str(replica_id)
+        if self._already_processed(client_id, replica_id): return
         total = self.totals.setdefault(client_id, [0, 0])
         total[0] += partial_len
         total[1] += partial_abstracts
-        self._record_batch_delta(client_id, partial_len, partial_abstracts)
+        seen_replicas = self.seen_replicas.setdefault(client_id, set())
+        seen_replicas.add(replica_id)
+        self._record_batch_delta(client_id, partial_len, partial_abstracts, replica_id)
 
     def _on_barrier(self,client_id):
         if client_id in self.totals:
@@ -54,26 +59,33 @@ class SumJoinWorker(StatefulWorker):
                 self.emit(client_id, self.average_exchange,[total_len, total_abstracts],routing_keys=[routing_key])
         else:
             logging.info(f"Client {client_id}: no partial sums on this replica")
+        self.seen_replicas.pop(client_id, None)
         self._flush_all(client_id)
         self.update_state(client_id, "done", {"op": "client_done", "client_id": client_id})
 
     def serialize_state(self):
+        client_ids = set(self.totals) | set(self.seen_replicas)
         return {
             str(client_id): {
-                "total_len": entry[0],
-                "total_abstracts": entry[1]
+                "total_len": self.totals.get(client_id, [0, 0])[0],
+                "total_abstracts": self.totals.get(client_id, [0, 0])[1],
+                "seen_replicas": sorted(self.seen_replicas.get(client_id, set())),
             }
-            for client_id, entry in self.totals.items()
+            for client_id in client_ids
         }
 
     def restore_snapshot(self, state):
-        self.totals = {
-            int(client_id): [
+        self.totals = {}
+        self.seen_replicas = {}
+        for client_id, entry in state.items():
+            client_id = int(client_id)
+            self.totals[client_id] = [
                 entry.get("total_len", 0),
                 entry.get("total_abstracts", 0),
             ]
-            for client_id, entry in state.items()
-        }
+            self.seen_replicas[client_id] = {
+                str(replica_id) for replica_id in entry.get("seen_replicas", set())
+            }
         self._pending_deltas.clear()
 
     def apply_delta(self, delta):
@@ -81,28 +93,42 @@ class SumJoinWorker(StatefulWorker):
         operation = delta.get("op")
         if operation == "client_done":
             self.totals.pop(client_id, None)
+            self.seen_replicas.pop(client_id, None)
+            self._pending_deltas.pop(client_id, None)
         elif operation == "batch_update":
             totals = self.totals.setdefault(client_id, [0, 0])
             totals[0] += delta["len_delta"]
             totals[1] += delta["abstracts_delta"]
-
-    def _record_batch_delta(self, client_id, len_inc, abstracts_inc):
-        pending = self._pending_deltas.setdefault(client_id, [0, 0])
-        pending[0] += len_inc
-        pending[1] += abstracts_inc
+            seen_replicas = self.seen_replicas.setdefault(client_id, set())
+            replicas = {
+                str(replica_id)
+                for replica_id in delta.get("replicas", [])
+            }
+            seen_replicas.update(replicas)
 
     def build_batch_delta(self, client_id):
         client_delta = self._pending_deltas.pop(client_id, None)
-        if not client_delta:
-            return None
+        if client_delta is None:
+            client_delta = {"len_delta": 0, "abstracts_delta": 0, "replicas": set()}
 
-        len_inc, abstracts_inc = client_delta
         return {
             "op": "batch_update",
             "client_id": client_id,
-            "len_delta": len_inc,
-            "abstracts_delta": abstracts_inc,
+            "len_delta": client_delta["len_delta"],
+            "abstracts_delta": client_delta["abstracts_delta"],
+            "replicas": sorted(client_delta["replicas"]),
         }
+
+    def _record_batch_delta(self, client_id, len_abstract, abstracts_inc, replica_id):
+        pending = self._pending_deltas.setdefault(
+            client_id, {"len_delta": 0, "abstracts_delta": 0, "replicas": set()}
+        )
+        pending["len_delta"] += len_abstract
+        pending["abstracts_delta"] += abstracts_inc
+        pending["replicas"].add(str(replica_id))
+
+    def _already_processed(self, client_id, replica_id):
+        return str(replica_id) in self.seen_replicas.get(client_id, set())
 
 
 def main():

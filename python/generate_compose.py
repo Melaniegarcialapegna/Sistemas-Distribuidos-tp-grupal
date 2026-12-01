@@ -8,7 +8,7 @@ QUERY_NODES = {
     2: {"ARTICLE_SPLITTER", "YEAR_FILTER", "BIOGRAPHY_FILTER", "IMAGE_DOWNLOADER"},
     3: {"ARTICLE_SPLITTER", "TOKENIZER", "UNIQUE_WORDS_FILTER", "HASHER", "WORD_COUNTER"},
     4: {"ARTICLE_SPLITTER", "TOKENIZER", "UNIQUE_WORDS_FILTER", "HASHER", "WORD_COUNTER", "JOIN_TOP_20"},
-    5: {"ARTICLE_SPLITTER", "TOKENIZER", "SUM", "SUM_JOIN", "AVERAGE_FILTER"},
+    5: {"ARTICLE_SPLITTER", "TOKENIZER", "SUM_HASHER", "SUM", "SUM_JOIN", "AVERAGE_FILTER"},
 }
 
 NODE_DISPLAY_NAMES = {
@@ -22,6 +22,7 @@ NODE_DISPLAY_NAMES = {
     "HASHER": "Hasher",
     "WORD_COUNTER": "Word Counter",
     "JOIN_TOP_20": "Join Top 20",
+    "SUM_HASHER": "Sum Hasher",
     "SUM": "Sum",
     "SUM_JOIN": "Sum Join",
     "AVERAGE_FILTER": "Average Filter",
@@ -38,13 +39,12 @@ NODE_ORDER = [
     "HASHER",
     "WORD_COUNTER",
     "JOIN_TOP_20",
+    "SUM_HASHER",
     "SUM",
     "SUM_JOIN",
     "AVERAGE_FILTER",
 ]
 
-# Cola por la que el result_dispatcher le manda las respuestas al gateway.
-# Tiene que ser la MISMA en ambos servicios (CLIENT_RESPONSES_QUEUE).
 CLIENT_RESPONSES_QUEUE = "client_responses_queue"
 
 
@@ -71,9 +71,9 @@ def generate_result_dispatchers(count, wanted_queries, replicas):
     blocks = []
     env = [
         "    - RABBITMQ_HOST=rabbitmq",
+        f"    - CLIENT_RESPONSES_QUEUE={CLIENT_RESPONSES_QUEUE}",
         "    - RESULTS_EXCHANGE_NAME=results_exchange",
         "    - RESULTS_ROUTING_KEY_PREFIX=result_dispatcher",
-        f"    - CLIENT_RESPONSES_QUEUE={CLIENT_RESPONSES_QUEUE}",
         "    - QUERIES=" + ",".join(str(q) for q in sorted(wanted_queries)),
         "    - SNAPSHOT_EVERY=1000",
         "    - STATE_DIR=/data/state",
@@ -475,10 +475,42 @@ def generate_join_top_20(count, prev_replicas):
     return "\n\n".join(blocks)
 
 
+def generate_sum_hashers(count, tokenizer_replicas, sum_replicas):
+    deps_lines = ["      rabbitmq:\n        condition: service_healthy"]
+    for j in range(tokenizer_replicas):
+        deps_lines.append(f"      tokenizer_{j}:\n        condition: service_started")
+    deps_block = "\n".join(deps_lines)
+
+    blocks = []
+    for i in range(count):
+        blocks.append(f"""  sum_hasher_{i}:
+    build:
+      context: ./src/
+      dockerfile: sum_hasher/Dockerfile
+    container_name: sum_hasher_{i}
+    depends_on:
+{deps_block}
+    environment:
+    - REPLICA_ID={i}
+    - INPUT_QUEUE_NAME=abstracts_length_queue
+    - OUTPUT_EXCHANGE_NAME=affinity_articles_exchange
+    - OUTPUT_ROUTING_KEY_PREFIX=affinity_articles
+    - CONTROL_EXCHANGE_NAME=sum_hasher_control
+    - CONTROL_ROUTING_KEY=
+    - RABBITMQ_HOST=rabbitmq
+    - PREVIOUS_STAGE_REPLICAS={tokenizer_replicas}
+    - NEXT_STAGE_REPLICAS={sum_replicas}
+    - BATCH_SIZE=100
+    - PYTHONUNBUFFERED=1""")
+    return "\n\n".join(blocks)
+
+
 def generate_sums(count, prev_replicas, sum_join_amount):
     deps_lines = [
         "      rabbitmq:\n        condition: service_healthy"
     ]
+    for j in range(prev_replicas):
+        deps_lines.append(f"      sum_hasher_{j}:\n        condition: service_started")
     for j in range(sum_join_amount):
         deps_lines.append(f"      sum_join_{j}:\n        condition: service_started")
     deps_block = "\n".join(deps_lines)
@@ -496,9 +528,8 @@ def generate_sums(count, prev_replicas, sum_join_amount):
     - RABBITMQ_HOST=rabbitmq
     - REPLICA_ID={i}
     - PREVIOUS_STAGE_REPLICAS={prev_replicas}
-    - INPUT_QUEUE_NAME=abstracts_length_queue
-    - CONTROL_EXCHANGE_NAME=sum_control
-    - CONTROL_ROUTING_KEY=
+    - INPUT_EXCHANGE_NAME=affinity_articles_exchange
+    - INPUT_EXCHANGE_PREFIX=affinity_articles
     - SUM_JOIN_EXCHANGE=sum_join
     - SUM_JOIN_AMOUNT={sum_join_amount}
     - BATCH_SIZE=100
@@ -561,9 +592,11 @@ def generate_average_filters(count, tokenizer_replicas, sum_join_amount):
     - RESULTS_QUEUE_NAME=results_queue
     - TOKENIZER_REPLICAS={tokenizer_replicas}
     - SUM_JOIN_AMOUNT={sum_join_amount}
+    - STATE_ROOT=/data/state
     - STORE_PATH={store_path}
     - PYTHONUNBUFFERED=1
     volumes:
+    - ./state/average_filter_{i}:/data/state/average_filter_{i}
     - ./state/average_filter_{i}:{store_path}""")
     return "\n\n".join(blocks)
 
@@ -599,7 +632,10 @@ def generate_watchdogs(count, watchlist, udp_port=9000, log_heartbeats=False):
     - HEARTBEAT_UDP_PORT={udp_port}{log_env}
     - WATCHDOG_EXCHANGE_NAME=watchdog_exchange
     - WATCHLIST={watchlist_str}
-    - PYTHONUNBUFFERED=1""")
+    - PYTHONUNBUFFERED=1
+    networks:
+      default:
+        ipv4_address: 172.28.1.{10 + i}""")
     return "\n\n".join(blocks)
 
 
@@ -669,9 +705,6 @@ def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count
                 client_depends.append(container_name)
                 worker_containers.append(container_name)
 
-    # OJO: services[0] = clientes, services[1] = gateway, services[2] = rabbitmq,
-    # services[3] = result dispatchers, y de ahi en adelante los workers.
-    # Los indices usados mas abajo dependen de este orden.
     services = []
     services.append(generate_clients(client_count, wanted_queries, client_depends, row_batch_size=row_batch_size, input_files=inputs))
     services.append(generate_gateway(wanted_queries, replicas, result_dispatcher_count))
@@ -709,8 +742,11 @@ def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count
     if "JOIN_TOP_20" in needed_nodes:
         services.append(generate_join_top_20(replicas["JOIN_TOP_20"], replicas["WORD_COUNTER"]))
 
+    if "SUM_HASHER" in needed_nodes:
+        services.append(generate_sum_hashers(replicas["SUM_HASHER"], replicas["TOKENIZER"], replicas["SUM"]))
+
     if "SUM" in needed_nodes:
-        services.append(generate_sums(replicas["SUM"], replicas["TOKENIZER"], replicas["SUM_JOIN"]))
+        services.append(generate_sums(replicas["SUM"], replicas["SUM_HASHER"], replicas["SUM_JOIN"]))
 
     if "SUM_JOIN" in needed_nodes:
         services.append(generate_sum_joins(replicas["SUM_JOIN"], replicas["SUM"], replicas["AVERAGE_FILTER"]))
@@ -727,7 +763,6 @@ def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count
             for s in services[3:]
         ]
 
-    # Variables para que los workers que producen resultados publiquen al exchange de los dispatchers
     services[3:] = [
         inject_result_affinity_env(s, result_dispatcher_count)
         for s in services[3:]
@@ -738,6 +773,15 @@ def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count
         services.append(watchdogs_block)
 
     content = "services:\n" + "\n\n".join(services) + "\n"
+    if watchdog_count > 0:
+        content += """
+networks:
+  default:
+    ipam:
+      config:
+      - subnet: 172.28.0.0/16
+        ip_range: 172.28.0.0/24
+"""
     return content
 
 

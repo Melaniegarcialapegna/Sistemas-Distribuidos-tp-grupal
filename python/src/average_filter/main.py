@@ -1,11 +1,14 @@
+import os
 import logging
+import os
 from common.base_worker import BaseWorker
 from common.message_protocol.external import Query
-from common.eof_coordinator.queue_eof_coordinator import QueueEofCoordinator
+from common.eof_coordinator.queue_seq_eof_coordinator import QueueSeqEofCoordinator
 from common.eof_coordinator.exchange_eof_coordinator import ExchangeEofCoordinator
 from common.utils import get_env, get_worker_info
 from input_stream.input_stream import InputStream
 from common import middleware
+from common.persistence import StateManager
 from recent_store.recent_store import RecentStore
 
 AVERAGE_KEY_PREFIX = "average_exchange"
@@ -16,12 +19,13 @@ RESULT_DISPATCHERS = int(os.environ.get("RESULT_DISPATCHERS", "1"))
 class AverageFilterWorker(BaseWorker):
     def __init__(self, batch_size, host, exchange_control, recent_queue, average_exchange,
                  results_queue, tokenizer_replicas, sum_join_amount, store_path,
-                 replica_id):
+                 replica_id, state_dir=None, snapshot_every=1000):
         super().__init__(batch_size, host)
         self.replica_id = replica_id
         self.result_query_id = Query.Q5
         self.clients_average = {} #{client_id : average}
-        self.barriers = {} 
+        self.barriers = {}
+        self.state_manager = StateManager(os.path.join(state_dir, "average_filter_state"), snapshot_every)
 
         self._create_client_output_exchange(RESULTS_EXCHANGE, "result_dispatcher", RESULT_DISPATCHERS)
         self.results_queue = results_queue 
@@ -32,14 +36,19 @@ class AverageFilterWorker(BaseWorker):
         self.control_routing_key = ""
 
         # Create a InputStream for each input
-        queue_coordinator = QueueEofCoordinator(
+        queue_coordinator = QueueSeqEofCoordinator(
             replica_id=replica_id,
             previous_stage_replicas=tokenizer_replicas,
             on_barrier=self._on_recent_barrier,
-            publish_control=self._publish_control_message
+            publish_control=self._publish_control_message,
+            state_dir=state_dir,
+            snapshot_every=snapshot_every
         )
+        self.eof_coordinator = queue_coordinator
 
-        self.recent = InputStream("recent", queue_coordinator, self._on_recent_data)
+        self.recent = InputStream(
+            "recent", queue_coordinator, self._on_recent_data, sequence_aware=True
+        )
 
         exchange_coordinator = ExchangeEofCoordinator(
             replica_id=replica_id,
@@ -61,8 +70,64 @@ class AverageFilterWorker(BaseWorker):
         raise NotImplementedError("AverageFilter process by the InputStream")
 
     def stop(self):
-        self.store.close_all()
-        super().stop()
+        try:
+            self.store.close_all()
+        finally:
+            try:
+                super().stop()
+            finally:
+                self.state_manager.close()
+
+    def start(self):
+        self._recover_state()
+        super().start()
+
+    def _recover_state(self):
+        snapshot, deltas = self.state_manager.start()
+        if snapshot is not None:
+            self._restore_state(snapshot)
+        for delta in deltas:
+            self._apply_state_delta(delta)
+
+    def _serialize_state(self):
+        return {
+            "clients_average": [
+                [client_id, average]
+                for client_id, average in self.clients_average.items()
+            ],
+            "barriers": [
+                [client_id, count]
+                for client_id, count in self.barriers.items()
+            ],
+        }
+
+    def _restore_state(self, state):
+        self.clients_average = {
+            client_id: average
+            for client_id, average in state.get("clients_average", [])
+        }
+        self.barriers = {
+            client_id: count
+            for client_id, count in state.get("barriers", [])
+        }
+
+    def _apply_state_delta(self, delta):
+        operation = delta["op"]
+        client_id = delta["client_id"]
+        if operation == "set_average":
+            self.clients_average[client_id] = delta["average"]
+        elif operation == "set_barrier_count":
+            self.barriers[client_id] = delta["count"]
+        elif operation == "clear_client":
+            self.clients_average.pop(client_id, None)
+            self.barriers.pop(client_id, None)
+        else:
+            raise ValueError(f"Unknown average-filter state operation: {operation}")
+
+    def _persist_state(self, client_id, key, delta):
+        self.state_manager.append(client_id, key, delta)
+        if self.state_manager.should_snapshot():
+            self.state_manager.create_snapshot(self._serialize_state)
 
     def _on_recent_data(self, client_id, payload):
         url, lenght = payload
@@ -71,13 +136,13 @@ class AverageFilterWorker(BaseWorker):
         else:
             self._emit_if_above_average(client_id, url, lenght)
 
-    def _on_recent_barrier(self, client_id):
+    def _on_recent_barrier(self, client_id, total_batches=None):
         self._barrier_reached(client_id)
 
     def _on_total_data(self, client_id, payload):
         total_len, total_abstracts = payload
         average = total_len / total_abstracts if total_abstracts > 0 else 0
-        self._set_average(client_id, average)
+        self._set_average(client_id, average, batch_id=self.totals.current_batch_id)
     
     def _on_total_barrier(self, client_id):
         if client_id not in self.clients_average:
@@ -86,10 +151,16 @@ class AverageFilterWorker(BaseWorker):
         
     #Helpers
 
-    def _set_average(self, client_id, average):
+    def _set_average(self, client_id, average, batch_id):
         self.clients_average[client_id] = average
+        self._persist_state(
+            client_id,
+            batch_id,
+            {"op": "set_average", "client_id": client_id, "average": average},
+        )
         logging.info(f"Client {client_id}: average={average}")
         for url, lenght in self.store.read_all(client_id):
+            self.heartbeat_sender.maybe_send()
             self._emit_if_above_average(client_id, url, lenght)
         self.store.delete(client_id)
 
@@ -100,16 +171,32 @@ class AverageFilterWorker(BaseWorker):
 
     def _barrier_reached(self, client_id):
         logging.info(f"Client {client_id}: barrier reached")
-        self.barriers[client_id] = self.barriers.get(client_id, 0) + 1
-        if self.barriers[client_id] == 2:
-            del self.barriers[client_id]
-            del self.clients_average[client_id]
+        barrier_count = self.barriers.get(client_id, 0) + 1
+        if barrier_count < 2:
+            self.barriers[client_id] = barrier_count
+            self._persist_state(
+                client_id,
+                "barrier",
+                {
+                    "op": "set_barrier_count",
+                    "client_id": client_id,
+                    "count": barrier_count,
+                },
+            )
+        else:
             self._flush_all(client_id)
+            self.barriers.pop(client_id, None)
+            self.clients_average.pop(client_id, None)
+            self._persist_state(
+                client_id, "clear_client", {"op": "clear_client", "client_id": client_id}
+            )
 
 
 def main():
     logging.basicConfig(level=logging.INFO)
     info = get_worker_info()
+    state_root = get_env("STATE_ROOT", default="data/state")
+    state_dir = os.path.join(state_root, f"average_filter_{info.service.replica_id}")
 
     worker = AverageFilterWorker(
         info.batch_size,
@@ -122,6 +209,8 @@ def main():
         get_env("SUM_JOIN_AMOUNT", int, default=1),
         get_env("STORE_PATH"),
         info.service.replica_id,
+        state_dir,
+        get_env("SNAPSHOT_EVERY", int, default=1000),
     )
 
     worker.start()

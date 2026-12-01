@@ -69,6 +69,7 @@ def generate_result_dispatchers(count, wanted_queries, replicas):
     blocks = []
     env = [
         "    - RABBITMQ_HOST=rabbitmq",
+        "    - CLIENT_RESPONSES_QUEUE=results_queue",
         "    - RESULTS_EXCHANGE_NAME=results_exchange",
         "    - RESULTS_ROUTING_KEY_PREFIX=result_dispatcher",
         "    - GATEWAY_RESULTS_QUEUE_NAME=results_queue",
@@ -111,6 +112,7 @@ def generate_gateway(wanted_queries, replicas, result_dispatcher_count=1):
         "    - PYTHONUNBUFFERED=1",
         "    - SERVER_HOST=gateway",
         "    - SERVER_PORT=5678",
+        "    - CLIENT_RESPONSES_QUEUE=results_queue",
         "    - RESULTS_QUEUE=results_queue",
         "    - RAW_ARTICLES_QUEUE=raw_articles_queue",
         f"    - QUERIES={queries_str}",

@@ -27,6 +27,7 @@ class ResultDispatcher:
         self._publish = publish #quien entrega al gateway
         self.dedup_queries = set(dedup_queries)
         self._seen = {}        # {(client_id, query_id): {batch_id}}, solo para dedup_queries
+        self._seen_q5_urls = {}  # {client_id: set(url)}
         self._eofs = {}        # {client_id: {query_id: {replica_id}}}
         self._done = {}        # {client_id: {query_id}}
         self._finished = set() # clientes que ya recibieron todo
@@ -53,6 +54,19 @@ class ResultDispatcher:
             seen = self._seen.setdefault((client_id, query_id), set()) if query_id in self.dedup_queries else None
             if seen is not None and batch_id in seen:
                 continue
+            new_q5_urls = set()
+            if query_id == external.Query.Q5:
+                seen_urls = self._seen_q5_urls.setdefault(client_id, set())
+                filtered_rows = []
+                for row in rows:
+                    url = row[0]
+                    if url in seen_urls or url in new_q5_urls:
+                        continue
+                    filtered_rows.append(row)
+                    new_q5_urls.add(url)
+                rows = filtered_rows
+                if not rows:
+                    continue
             raw = external.encode_query_result_batch(query_id, rows)
             # Id con el que el gateway reconoce un reenvio: sale del batch de entrada, asi que si el dispatcher
             # republica tras una caida el id es el mismo
@@ -62,6 +76,10 @@ class ResultDispatcher:
                 seen.add(batch_id)
                 self._persist(client_id, f"seen:{query_id}:{batch_id}",
                               {"op": "seen", "client_id": client_id, "query_id": query_id, "batch_id": batch_id})
+            for url in new_q5_urls:
+                self._seen_q5_urls[client_id].add(url)
+                self._persist(client_id, f"seen_q5_url:{url}",
+                              {"op": "seen_q5_url", "client_id": client_id, "url": url})
 
     def _on_eof(self, client_id, query_id, replica_id):
         if query_id not in self.expected_eofs:
@@ -92,6 +110,7 @@ class ResultDispatcher:
         self._finished.add(client_id)
         self._eofs.pop(client_id, None)
         self._done.pop(client_id, None)
+        self._seen_q5_urls.pop(client_id, None)
         for query_id in self.dedup_queries:
             self._seen.pop((client_id, query_id), None)
         self._persist(client_id, "finished", {"op": "finished", "client_id": client_id})
@@ -109,6 +128,10 @@ class ResultDispatcher:
                 self._eofs.setdefault(client_id, {})[query_id] = set(replicas)
             self._done = {c: set(qs) for c, qs in snapshot.get("done", [])}
             self._seen = {(c, q): set(ids) for c, q, ids in snapshot.get("seen", [])}
+            self._seen_q5_urls = {
+                client_id: set(urls)
+                for client_id, urls in snapshot.get("seen_q5_urls", [])
+            }
         for delta in deltas:
             self._apply(delta)
 
@@ -123,6 +146,7 @@ class ResultDispatcher:
             self._finished.add(client_id)
             self._eofs.pop(client_id, None)
             self._done.pop(client_id, None)
+            self._seen_q5_urls.pop(client_id, None)
             for query_id in self.dedup_queries:
                 self._seen.pop((client_id, query_id), None)
         elif client_id not in self._finished:
@@ -132,6 +156,8 @@ class ResultDispatcher:
                 self._eofs.setdefault(client_id, {}).setdefault(delta["query_id"], set()).add(delta["replica_id"])
             elif op == "done":
                 self._done.setdefault(client_id, set()).add(delta["query_id"])
+            elif op == "seen_q5_url":
+                self._seen_q5_urls.setdefault(client_id, set()).add(delta["url"])
 
     def _serialize(self):
         return {
@@ -139,6 +165,7 @@ class ResultDispatcher:
             "eofs": [[c, q, sorted(r)] for c, by_q in self._eofs.items() for q, r in by_q.items()],
             "done": [[c, sorted(qs)] for c, qs in self._done.items()],
             "seen": [[c, q, sorted(ids)] for (c, q), ids in self._seen.items()],
+            "seen_q5_urls": [[client_id, sorted(urls)] for client_id, urls in self._seen_q5_urls.items()],
         }
 
     def _persist(self, client_id, key, delta):

@@ -1,4 +1,3 @@
-import json
 from . import tlv_protocol as tlv
 from .msgtype import ControlMessageType, EOFMessageType, DataMessageType, BatchMessageType, HeartbeatMessageType, BullyMessageType
 
@@ -83,6 +82,24 @@ class TLVSerializer:
             serialized_messages.extend(len(serialized_message).to_bytes(4, 'big'))  # Prefix each message with its length
             serialized_messages.extend(serialized_message)
         return len(payload).to_bytes(4, 'big') + bytes(serialized_messages) # header with the number of messages in the batch
+
+
+    @staticmethod
+    def serialize_raw_batch(raw_bytes, client_id, batch_id):
+        """
+        Arma un BATCH de un único mensaje [raw_bytes] sin pasar por el serializador.
+        """
+        n = len(raw_bytes)
+        return b"".join([
+            MESSAGE_TYPE_REPRESENTATIONS["BATCH"].to_bytes(1, "big"),
+            client_id.to_bytes(4, "big"),
+            batch_id.to_bytes(16, "big"),
+            (1).to_bytes(4, "big"),                                   # cantidad de mensajes en el batch
+            (1 + tlv.LENGTH_BYTES + n).to_bytes(4, "big"),            # largo del mensaje tag + len + blob
+            tlv.TYPE_REPRESENTATIONS["BYTES"].to_bytes(1, "big"),
+            n.to_bytes(tlv.LENGTH_BYTES, "big"),
+            raw_bytes,
+        ])
     
 class TLVDeserializer:
     """

@@ -107,13 +107,9 @@ def handle_client_response(client_list, reconnect_queue, finished_clients):
         if stopping:
             return
         stopping = True
-        logging.info("Signal received in gateway response handler, stopping...")
+        # Evitamos logging o IPC con Manager dentro del signal handler para prevenir deadlocks
         try:
             responses_queue.request_stop_consuming()
-        except Exception as e:
-            logging.debug(f"Error stopping response consumer: {e}")
-        try:
-            reconnect_queue.put(None)
         except Exception:
             pass
 
@@ -121,12 +117,19 @@ def handle_client_response(client_list, reconnect_queue, finished_clients):
     signal.signal(signal.SIGINT, _stop_handler)
 
     def _listen_reconnects():
+        nonlocal stopping
         while not stopping:
             try:
                 client_id = reconnect_queue.get()
             except (EOFError, BrokenPipeError, OSError):
                 break
             if client_id is None or stopping:
+                stopping = True
+                # Despierta start_consuming desde este hilo auxiliar usando add_callback_threadsafe
+                try:
+                    responses_queue.request_stop_consuming()
+                except Exception as e:
+                    logging.debug(f"Error stopping response consumer: {e}")
                 break
             try:
                 responses_queue.schedule_callback(lambda cid=client_id: forwarder.flush_client(cid))
@@ -158,18 +161,13 @@ def handle_client_response(client_list, reconnect_queue, finished_clients):
         listener_thread.join(timeout=2.0)
         forwarder.close()
         responses_queue.close()
+        logging.info("Gateway response handler stopped cleanly.")
 
 
-def handle_sigterm(server_socket, client_list, sigterm_received):
-    logging.info("Signal received in gateway, shutting down gracefully...")
-    sigterm_received.value = 1
+def handle_sigterm(server_socket, stop_event):
+    # Solo memoria local y cierre del socket servidor; el IPC con Manager se hace fuera del signal handler
+    stop_event.set()
     _close_socket(server_socket)
-
-    try:
-        for item in list(client_list):
-            _close_socket(item[1])
-    except Exception as e:
-        logging.debug(f"Error closing client sockets in list: {e}")
 
 
 def main():
@@ -201,6 +199,7 @@ def main():
                         log_intervals=hb_config.log_intervals,
                     )
 
+                stop_event = threading.Event()
                 try:
                     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server_socket:
                         server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -210,12 +209,14 @@ def main():
                         server_socket.bind((SERVER_HOST, SERVER_PORT))
                         server_socket.listen()
                         signal_handler = lambda signum, frame: handle_sigterm(
-                            server_socket, client_list, sigterm_received
+                            server_socket, stop_event
                         )
                         signal.signal(signal.SIGTERM, signal_handler)
                         signal.signal(signal.SIGINT, signal_handler)
 
                         while True:
+                            if stop_event.is_set():
+                                return 0
                             if response_task.ready():
                                 try:
                                     response_task.get(timeout=0)
@@ -230,11 +231,11 @@ def main():
                             try:
                                 client_socket, _ = server_socket.accept()
                             except socket.timeout:
-                                if sigterm_received.value != 0:
+                                if stop_event.is_set():
                                     return 0
                                 continue
                             except socket.error:
-                                if sigterm_received.value == 0:
+                                if not stop_event.is_set():
                                     logging.error("The connection with the client was lost")
                                     return 1
                                 return 0
@@ -282,8 +283,22 @@ def main():
                                 (client_socket, message_handler_instance, lock, sigterm_received, finished_clients),
                             )
                 finally:
+                    if stop_event.is_set():
+                        logging.info("Signal received in gateway, shutting down gracefully...")
+                        # Marcamos sigterm_received antes de cerrar sockets para no disparar falsos DISCONNECT
+                        sigterm_received.value = 1
+                        try:
+                            for item in list(client_list):
+                                _close_socket(item[1])
+                        except Exception as e:
+                            logging.debug(f"Error closing client sockets in list: {e}")
                     try:
                         reconnect_queue.put(None)
+                    except Exception:
+                        pass
+                    # Esperamos brevemente a que handle_client_response cierre su WAL y RabbitMQ antes de Pool.terminate()
+                    try:
+                        response_task.wait(timeout=3.0)
                     except Exception:
                         pass
     finally:

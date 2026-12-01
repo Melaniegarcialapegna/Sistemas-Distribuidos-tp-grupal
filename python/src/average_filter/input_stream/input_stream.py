@@ -2,10 +2,11 @@ import logging
 from common import message_protocol
 
 class InputStream:
-    def __init__(self, name,coordinator, process_data):
+    def __init__(self, name, coordinator, process_data, sequence_aware=False):
         self.name = name
         self.coordinator = coordinator
         self._process_data = process_data
+        self.sequence_aware = sequence_aware
 
     def handle_message(self, raw,ack,nack):
         try:
@@ -18,10 +19,23 @@ class InputStream:
 
     # Vuelvo a definir los visitors
     def visit_data(self, data_message):
+        if self.sequence_aware:
+            raise ValueError(f"[{self.name}] Expected a batch with a sequence ID")
         self._process_data(data_message.from_client_id, data_message.payload)
         self.coordinator.on_data_processed(data_message.from_client_id, 1)
  
     def visit_batch(self, batch_message):
+        if self.sequence_aware:
+            client_id = batch_message.from_client_id
+            batch_id = batch_message.batch_id
+            if self.coordinator.already_processed(client_id, batch_id):
+                self.coordinator.on_batch_processed(client_id, batch_id)
+                return
+            for payload in batch_message.payload:
+                self._process_data(client_id, payload)
+            self.coordinator.on_batch_processed(client_id, batch_id)
+            return
+
         for payload in batch_message.payload:
             self._process_data(batch_message.from_client_id, payload)
         self.coordinator.on_data_processed(

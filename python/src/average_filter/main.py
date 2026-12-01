@@ -1,7 +1,8 @@
+import os
 import logging
 from common.base_worker import BaseWorker
 from common.message_protocol.external import Query
-from common.eof_coordinator.queue_eof_coordinator import QueueEofCoordinator
+from common.eof_coordinator.queue_seq_eof_coordinator import QueueSeqEofCoordinator
 from common.eof_coordinator.exchange_eof_coordinator import ExchangeEofCoordinator
 from common.utils import get_env, get_worker_info
 from input_stream.input_stream import InputStream
@@ -14,7 +15,7 @@ AVERAGE_KEY_PREFIX = "average_exchange"
 class AverageFilterWorker(BaseWorker):
     def __init__(self, batch_size, host, exchange_control, recent_queue, average_exchange,
                  results_queue, tokenizer_replicas, sum_join_amount, store_path,
-                 replica_id):
+                 replica_id, state_dir=None, snapshot_every=1000):
         super().__init__(batch_size, host)
         self.replica_id = replica_id
         self.result_query_id = Query.Q5
@@ -30,14 +31,19 @@ class AverageFilterWorker(BaseWorker):
         self.control_routing_key = ""
 
         # Create a InputStream for each input
-        queue_coordinator = QueueEofCoordinator(
+        queue_coordinator = QueueSeqEofCoordinator(
             replica_id=replica_id,
             previous_stage_replicas=tokenizer_replicas,
             on_barrier=self._on_recent_barrier,
-            publish_control=self._publish_control_message
+            publish_control=self._publish_control_message,
+            state_dir=state_dir,
+            snapshot_every=snapshot_every
         )
+        self.eof_coordinator = queue_coordinator
 
-        self.recent = InputStream("recent", queue_coordinator, self._on_recent_data)
+        self.recent = InputStream(
+            "recent", queue_coordinator, self._on_recent_data, sequence_aware=True
+        )
 
         exchange_coordinator = ExchangeEofCoordinator(
             replica_id=replica_id,
@@ -69,7 +75,7 @@ class AverageFilterWorker(BaseWorker):
         else:
             self._emit_if_above_average(client_id, url, lenght)
 
-    def _on_recent_barrier(self, client_id):
+    def _on_recent_barrier(self, client_id, total_batches=None):
         self._barrier_reached(client_id)
 
     def _on_total_data(self, client_id, payload):
@@ -108,6 +114,8 @@ class AverageFilterWorker(BaseWorker):
 def main():
     logging.basicConfig(level=logging.INFO)
     info = get_worker_info()
+    state_root = get_env("STATE_ROOT", default="data/state")
+    state_dir = os.path.join(state_root, f"average_filter_{info.service.replica_id}")
 
     worker = AverageFilterWorker(
         info.batch_size,
@@ -120,6 +128,8 @@ def main():
         get_env("SUM_JOIN_AMOUNT", int, default=1),
         get_env("STORE_PATH"),
         info.service.replica_id,
+        state_dir,
+        get_env("SNAPSHOT_EVERY", int, default=1000),
     )
 
     worker.start()

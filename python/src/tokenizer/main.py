@@ -1,8 +1,9 @@
 import logging
+import os
 from nltk.corpus import stopwords
 import re
 from common.base_worker import BaseWorker
-from common.eof_coordinator.queue_eof_coordinator import QueueEofCoordinator
+from common.eof_coordinator.queue_seq_eof_coordinator import QueueSeqEofCoordinator
 from common.utils import get_env, get_worker_info
 
 WORD_ONLY_REGEX = re.compile(r'\b[^\W\d_]+\b')
@@ -10,20 +11,23 @@ YEAR_FILTER = 2020
 
 
 class TokenizerWorker(BaseWorker):
-    def __init__(self, batch_size, host, input_queue_name, control_routing_key, control_exchange_name, repeated_filter_output_queue, q5_sum_queue, q5_average_filter_queue, replica_id, previous_stage_replicas):
+    def __init__(self, batch_size, host, input_queue_name, control_routing_key, control_exchange_name, repeated_filter_output_queue, q5_sum_queue, q5_average_filter_queue, replica_id, previous_stage_replicas, state_dir, snapshot_every):
         super().__init__(batch_size, host)
         self._create_output_queue(repeated_filter_output_queue)
         self._create_output_queue(q5_sum_queue)
-        self._create_output_queue(q5_average_filter_queue)
+        self._create_output_queue(q5_average_filter_queue, carries_seq=True)
+        self.forward_empty_batches = True
         self.repeated_filter_output_queue = repeated_filter_output_queue
         self.q5_old_queue = q5_sum_queue # to SumHasher
         self.q5_recent_queue = q5_average_filter_queue # to Average filter
 
-        self.eof_coordinator = QueueEofCoordinator(
+        self.eof_coordinator = QueueSeqEofCoordinator(
             replica_id=replica_id,
             previous_stage_replicas=previous_stage_replicas,
             on_barrier=self._flush_all,
-            publish_control=self._publish_control_message
+            publish_control=self._publish_control_message,
+            state_dir=state_dir,
+            snapshot_every=snapshot_every
         )
         self._create_queue_input_handler(input_queue_name, control_exchange_name, control_routing_key,replica_id)
         self.stopwords = set(stopwords.words('english')) | set(stopwords.words('french'))
@@ -56,6 +60,8 @@ def main():
         get_env("REPEATED_FILTER_OUTPUT_QUEUE_NAME", default=None)
         or get_env("Q3_4_OUTPUT_QUEUE_NAME")
     )
+    state_root = get_env("STATE_ROOT", default="data/state")
+    state_dir = os.path.join(state_root, f"average_filter_{info.service.replica_id}")
 
     tokenizer_worker = TokenizerWorker(
         info.batch_size,
@@ -68,6 +74,8 @@ def main():
         get_env("Q5_AVERAGE_FILTER_OUTPUT_QUEUE_NAME"),
         info.service.replica_id,
         info.control.previous_stage_replicas,
+        state_dir, 
+        get_env("SNAPSHOT_EVERY", int, default=1000),
     )
     tokenizer_worker.start()
     return 0

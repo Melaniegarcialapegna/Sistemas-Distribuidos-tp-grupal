@@ -23,7 +23,7 @@ class ArticleSplitterWorker(BaseWorker):
         if state_dir == "auto":
             state_dir = f"{STATE_ROOT}/article_splitter_{REPLICA_ID}"
         self._create_output_queue(YEAR_OUTPUT_QUEUE_NAME, carries_seq=True)
-        self._create_output_queue(TOKENIZER_OUTPUT_QUEUE_NAME)
+        self._create_output_queue(TOKENIZER_OUTPUT_QUEUE_NAME, carries_seq=True)
         self.forward_empty_batches = True
         self.eof_coordinator = QueueSeqEofCoordinator(
             replica_id=REPLICA_ID,

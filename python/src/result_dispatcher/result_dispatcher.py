@@ -1,3 +1,4 @@
+import hashlib
 import logging
 from pathlib import Path
 
@@ -51,7 +52,11 @@ class ResultDispatcher:
         for query_id, rows in rows_by_query.items():
             if query_id not in self.expected_eofs or query_id in self._done.get(client_id, ()):
                 continue
-            seen = self._seen.setdefault((client_id, query_id), set()) if query_id in self.dedup_queries else None
+            seen = (
+                self._seen.setdefault((client_id, query_id), set())
+                if query_id in self.dedup_queries and query_id != external.Query.Q5
+                else None
+            )
             if seen is not None and batch_id in seen:
                 continue
             new_q5_urls = set()
@@ -70,7 +75,11 @@ class ResultDispatcher:
             raw = external.encode_query_result_batch(query_id, rows)
             # Id con el que el gateway reconoce un reenvio: sale del batch de entrada, asi que si el dispatcher
             # republica tras una caida el id es el mismo
-            self._publish(client_id, raw, False, f"b:{query_id}:{batch_id}")
+            batch_key = f"b:{query_id}:{batch_id}"
+            if query_id == external.Query.Q5:
+                # Q5 lo producen varias replicas, cuyos batch_id locales pueden colisionar.
+                batch_key += f":{hashlib.sha256(raw).hexdigest()}"
+            self._publish(client_id, raw, False, batch_key)
             # Se anota DESPUES de entregar: si cae en el medio se reentrega (duplicado), nunca se pierde un batch
             if seen is not None:
                 seen.add(batch_id)

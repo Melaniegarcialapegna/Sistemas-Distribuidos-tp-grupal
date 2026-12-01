@@ -12,6 +12,7 @@ QUERY_NODES = {
 }
 
 NODE_DISPLAY_NAMES = {
+    "RESULT_DISPATCHER": "Result Dispatcher",
     "ARTICLE_SPLITTER": "Article Splitter",
     "YEAR_FILTER": "Year Filter",
     "LANGUAGE_FILTER": "Language Filter",
@@ -849,7 +850,7 @@ def main():
     parser.add_argument(
         "-r", "--replicas",
         nargs="+",
-        help="Réplicas por nodo en formato NODO=CANTIDAD (ej: -r TOKENIZER=3 HASHER=2 WORD_COUNTER=2)"
+        help="Réplicas por nodo en formato NODO=CANTIDAD (ej: -r TOKENIZER=3 HASHER=2 WORD_COUNTER=2 RESULT_DISPATCHER=2)"
     )
     parser.add_argument(
         "-c", "--clients",
@@ -929,9 +930,15 @@ def main():
                 replicas[node] = 1
                 print(f"{NODE_DISPLAY_NAMES[node]} ({node}): 1 instancia (default)")
 
-    replicas["RESULT_DISPATCHER"] = cli_replicas.get("RESULT_DISPATCHER", 1)
     if "RESULT_DISPATCHER" in cli_replicas:
-        print(f"Result Dispatcher (RESULT_DISPATCHER): {replicas['RESULT_DISPATCHER']} instancias (especificado por CLI)")
+        result_dispatcher_count = cli_replicas["RESULT_DISPATCHER"]
+        print(f"Result Dispatcher (RESULT_DISPATCHER): {result_dispatcher_count} instancias (especificado por CLI)")
+    elif is_interactive:
+        result_dispatcher_count = get_wanted_nodes_interactive("RESULT_DISPATCHER")
+    else:
+        result_dispatcher_count = 1
+        print("Result Dispatcher (RESULT_DISPATCHER): 1 instancia (default)")
+    replicas["RESULT_DISPATCHER"] = result_dispatcher_count
 
     # Determinar cantidad de clientes
     if "CLIENT" in cli_replicas:
@@ -1028,6 +1035,7 @@ def main():
         print(f"    - client_{i}: {input_files[i]}")
     print(f"  Queries: {', '.join(f'Q{q}' for q in wanted_queries)}")
     print(f"  Watchdogs: {watchdog_count}")
+    print(f"  Result Dispatchers: {replicas['RESULT_DISPATCHER']}")
     print("  Nodos y réplicas:")
     for node in NODE_ORDER:
         if node in needed_nodes:

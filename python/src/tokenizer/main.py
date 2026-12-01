@@ -18,8 +18,8 @@ STATE_DIR = f"{STATE_ROOT}/tokenizer_{REPLICA_ID}"
 class TokenizerWorker(BaseWorker):
     def __init__(self, batch_size, host, input_queue_name, control_routing_key, control_exchange_name, repeated_filter_output_queue, q5_sum_queue, q5_average_filter_queue, replica_id, previous_stage_replicas, state_dir, snapshot_every):
         super().__init__(batch_size, host)
-        self._create_output_queue(repeated_filter_output_queue)
-        self._create_output_queue(q5_sum_queue)
+        self._create_output_queue(repeated_filter_output_queue, carries_seq=True)
+        self._create_output_queue(q5_sum_queue, carries_seq=True)
         self._create_output_queue(q5_average_filter_queue, carries_seq=True)
         self.forward_empty_batches = True
         self.repeated_filter_output_queue = repeated_filter_output_queue

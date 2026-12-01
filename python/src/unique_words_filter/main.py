@@ -12,8 +12,9 @@ STATE_DIR = f"{STATE_ROOT}/unique_words_{REPLICA_ID}"
 class UniqueWordsFilterWorker(BaseWorker):
     def __init__(self, batch_size, host, input_queue_name, control_routing_key, control_exchange_name, q3_4_output_queue_name, replica_id, previous_stage_replicas, state_dir, snapshot_every):
         super().__init__(batch_size, host)
-        self._create_output_queue(q3_4_output_queue_name)
+        self._create_output_queue(q3_4_output_queue_name, carries_seq=True)
         self.q3_4_output_queue_name = q3_4_output_queue_name
+        self.forward_empty_batches = True
         self.eof_coordinator = QueueSeqEofCoordinator(
             replica_id=replica_id,
             previous_stage_replicas=previous_stage_replicas,

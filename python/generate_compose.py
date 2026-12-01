@@ -43,6 +43,10 @@ NODE_ORDER = [
     "AVERAGE_FILTER",
 ]
 
+# Cola por la que el result_dispatcher le manda las respuestas al gateway.
+# Tiene que ser la MISMA en ambos servicios (CLIENT_RESPONSES_QUEUE).
+CLIENT_RESPONSES_QUEUE = "client_responses_queue"
+
 
 def generate_rabbitmq():
     return """  rabbitmq:
@@ -69,10 +73,10 @@ def generate_result_dispatchers(count, wanted_queries, replicas):
         "    - RABBITMQ_HOST=rabbitmq",
         "    - RESULTS_EXCHANGE_NAME=results_exchange",
         "    - RESULTS_ROUTING_KEY_PREFIX=result_dispatcher",
-        "    - GATEWAY_RESULTS_QUEUE_NAME=results_queue",
+        f"    - CLIENT_RESPONSES_QUEUE={CLIENT_RESPONSES_QUEUE}",
         "    - QUERIES=" + ",".join(str(q) for q in sorted(wanted_queries)),
         "    - SNAPSHOT_EVERY=1000",
-        "    - STATE_ROOT=/data/state",
+        "    - STATE_DIR=/data/state",
         "    - PYTHONUNBUFFERED=1",
     ]
     eof_replicas = {
@@ -109,7 +113,7 @@ def generate_gateway(wanted_queries, replicas, result_dispatcher_count=1):
         "    - PYTHONUNBUFFERED=1",
         "    - SERVER_HOST=gateway",
         "    - SERVER_PORT=5678",
-        "    - RESULTS_QUEUE=results_queue",
+        f"    - CLIENT_RESPONSES_QUEUE={CLIENT_RESPONSES_QUEUE}",
         "    - RAW_ARTICLES_QUEUE=raw_articles_queue",
         f"    - QUERIES={queries_str}",
         "    - PERSISTENCE_DIRECTORY=/data/state/gateway",
@@ -665,12 +669,13 @@ def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count
                 client_depends.append(container_name)
                 worker_containers.append(container_name)
 
+    # OJO: services[0] = clientes, services[1] = gateway, services[2] = rabbitmq,
+    # services[3] = result dispatchers, y de ahi en adelante los workers.
+    # Los indices usados mas abajo dependen de este orden.
     services = []
     services.append(generate_clients(client_count, wanted_queries, client_depends, row_batch_size=row_batch_size, input_files=inputs))
-    result_dispatcher_count = replicas.get("RESULT_DISPATCHER", 1)
     services.append(generate_gateway(wanted_queries, replicas, result_dispatcher_count))
     services.append(generate_rabbitmq())
-    result_dispatcher_count = replicas.get("RESULT_DISPATCHER", 1)
     services.append(generate_result_dispatchers(result_dispatcher_count, wanted_queries, replicas))
 
     if "ARTICLE_SPLITTER" in needed_nodes:
@@ -717,10 +722,12 @@ def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count
     heartbeat_targets = ",".join(f"watchdog_{i}:9000" for i in range(watchdog_count))
     if heartbeat_targets:
         services[1] = inject_worker_heartbeat_env(services[1], heartbeat_targets, log_heartbeats=log_heartbeats)
-        services[3:] = [inject_worker_heartbeat_env(s, heartbeat_targets, log_heartbeats=log_heartbeats) for s in services[3:]]
-    # Inyectamos monitoreo de heartbeats en gateway y todos los workers (excluimos client y rabbitmq)
-    services[1] = inject_worker_heartbeat_env(services[1])
-    services[3:] = [inject_worker_heartbeat_env(s) for s in services[3:]]
+        services[3:] = [
+            inject_worker_heartbeat_env(s, heartbeat_targets, log_heartbeats=log_heartbeats)
+            for s in services[3:]
+        ]
+
+    # Variables para que los workers que producen resultados publiquen al exchange de los dispatchers
     services[3:] = [
         inject_result_affinity_env(s, result_dispatcher_count)
         for s in services[3:]

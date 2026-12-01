@@ -92,6 +92,7 @@ SERIALIZATION_METHODS = {
     int: serialize_int,
     str: serialize_string,
     bytes: serialize_bytes,
+    memoryview: serialize_bytes, 
     list: serialize_list,
     float: serialize_float,
     WordItem: serialize_word_item,
@@ -119,7 +120,7 @@ def deserialize_string(data):
     :param data: A bytes object representing the serialized TLV data for the string, excluding the type byte.
     :return: The deserialized string.
     """
-    return data.decode("utf-8")
+    return str(data, "utf-8")
 
 def deserialize_int(data):
     """

@@ -2,12 +2,17 @@ import logging
 import os
 from nltk.corpus import stopwords
 import re
+import os
 from common.base_worker import BaseWorker
 from common.eof_coordinator.queue_seq_eof_coordinator import QueueSeqEofCoordinator
 from common.utils import get_env, get_worker_info
 
 WORD_ONLY_REGEX = re.compile(r'\b[^\W\d_]+\b')
 YEAR_FILTER = 2020
+STATE_ROOT = os.environ.get("STATE_ROOT", "data/state")
+SNAPSHOT_EVERY = int(os.environ.get("SNAPSHOT_EVERY", 1000))
+REPLICA_ID = os.environ.get("REPLICA_ID", "default_replica")
+STATE_DIR = f"{STATE_ROOT}/tokenizer_{REPLICA_ID}"
 
 
 class TokenizerWorker(BaseWorker):
@@ -29,6 +34,7 @@ class TokenizerWorker(BaseWorker):
             state_dir=state_dir,
             snapshot_every=snapshot_every
         )
+
         self._create_queue_input_handler(input_queue_name, control_exchange_name, control_routing_key,replica_id)
         self.stopwords = set(stopwords.words('english')) | set(stopwords.words('french'))
 

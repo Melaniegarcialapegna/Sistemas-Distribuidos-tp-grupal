@@ -1,11 +1,17 @@
 import logging
 from common.base_worker import BaseWorker
-from common.eof_coordinator.queue_eof_coordinator import QueueEofCoordinator
+from common.eof_coordinator.queue_seq_eof_coordinator import QueueSeqEofCoordinator
 from common.utils import fnv1a_32, get_env, get_worker_info
+import os
+
+STATE_ROOT = os.environ.get("STATE_ROOT", "data/state")
+SNAPSHOT_EVERY = int(os.environ.get("SNAPSHOT_EVERY", 1000))
+REPLICA_ID = os.environ.get("REPLICA_ID", "default_replica")
+STATE_DIR = f"{STATE_ROOT}/sum_hasher_{REPLICA_ID}"
 
 
 class SumHasherWorker(BaseWorker):
-    def __init__(self, batch_size, host, input_queue_name, control_routing_key, control_exchange_name, output_exchange_name, output_routing_key_prefix, replica_id, previous_stage_replicas, next_stage_replicas):
+    def __init__(self, batch_size, host, input_queue_name, control_routing_key, control_exchange_name, output_exchange_name, output_routing_key_prefix, replica_id, previous_stage_replicas, next_stage_replicas, state_dir, snapshot_every):
         super().__init__(batch_size, host)
         self.next_stage_replicas = next_stage_replicas
         output_routing_keys = []
@@ -14,11 +20,13 @@ class SumHasherWorker(BaseWorker):
         self._create_output_exchange(output_exchange_name, output_routing_keys)
         self.output_exchange_name = output_exchange_name
         self.output_routing_key_prefix = output_routing_key_prefix
-        self.eof_coordinator = QueueEofCoordinator(
+        self.eof_coordinator = QueueSeqEofCoordinator(
             replica_id=replica_id,
             previous_stage_replicas=previous_stage_replicas,
             on_barrier=self._flush_all,
-            publish_control=self._publish_control_message
+            publish_control=self._publish_control_message,
+            state_dir=state_dir,
+            snapshot_every=snapshot_every
         )
         self._create_queue_input_handler(input_queue_name, control_exchange_name, control_routing_key,replica_id)
 
@@ -46,6 +54,8 @@ def main():
         info.service.replica_id,
         info.control.previous_stage_replicas,
         info.control.next_stage_replicas,
+        STATE_DIR, 
+        SNAPSHOT_EVERY
     )
     hasher_worker.start()
     return 0

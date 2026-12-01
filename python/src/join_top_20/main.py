@@ -132,6 +132,9 @@ class JoinTop20Worker(StatefulWorker):
             **client_delta,
         }
 
+    def batch_dedup_key(self, batch_message):
+        return str(batch_message.payload[0][-1])
+
     @staticmethod
     def _serialize_top(top):
         return [

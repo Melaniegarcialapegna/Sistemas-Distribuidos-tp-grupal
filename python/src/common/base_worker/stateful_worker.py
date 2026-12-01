@@ -57,7 +57,7 @@ class StatefulWorker(BaseWorker):
 
     def visit_batch(self, batch_message):
         client_id = batch_message.from_client_id
-        batch_id = batch_message.batch_id
+        batch_id = self.batch_dedup_key(batch_message)
 
         if self.state_manager.already_processed(client_id, batch_id):
             self.eof_coordinator.on_data_processed(client_id, len(batch_message.payload))
@@ -73,6 +73,9 @@ class StatefulWorker(BaseWorker):
             self.update_state(client_id, batch_id, delta)
 
         self.eof_coordinator.on_data_processed(client_id, len(batch_message.payload))
+
+    def batch_dedup_key(self, batch_message):
+        return batch_message.batch_id
 
     def update_state(self, client_id, batch_id, delta):
         try:

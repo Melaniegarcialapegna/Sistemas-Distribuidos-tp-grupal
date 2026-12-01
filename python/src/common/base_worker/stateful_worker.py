@@ -15,7 +15,12 @@ class StatefulWorker(BaseWorker):
 
 
     def start(self) -> None:
-        self.recover_state()
+        try:
+            self._init_heartbeat()
+            self.recover_state()
+        except Exception:
+            self.stop()
+            raise
         super().start()
 
     def stop(self) -> None:
@@ -28,13 +33,20 @@ class StatefulWorker(BaseWorker):
                 except Exception as e:
                     logging.debug(f"Error while closing state manager: {e}")
 
+    def _maybe_send_heartbeat(self) -> None:
+        if self.heartbeat_sender is not None:
+            self.heartbeat_sender.maybe_send()
+
     def recover_state(self) -> None:
         t0 = time.monotonic()
+        self._maybe_send_heartbeat()
         snapshot_state, wal_deltas = self.state_manager.start()
         if snapshot_state is not None:
             self.restore_snapshot(snapshot_state)
+        self._maybe_send_heartbeat()
         for delta in wal_deltas:
             self.apply_delta(delta)
+            self._maybe_send_heartbeat()
         elapsed = time.monotonic() - t0
         logging.info(
             "State recovery completed in %.3fs (snapshot=%s, deltas=%d)",

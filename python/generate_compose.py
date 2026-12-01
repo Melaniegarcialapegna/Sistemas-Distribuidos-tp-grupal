@@ -69,10 +69,10 @@ def generate_result_dispatchers(count, wanted_queries, replicas):
         "    - RABBITMQ_HOST=rabbitmq",
         "    - RESULTS_EXCHANGE_NAME=results_exchange",
         "    - RESULTS_ROUTING_KEY_PREFIX=result_dispatcher",
-        "    - GATEWAY_RESULTS_QUEUE_NAME=results_queue",
+        "    - CLIENT_RESPONSES_QUEUE=results_queue",
         "    - QUERIES=" + ",".join(str(q) for q in sorted(wanted_queries)),
         "    - SNAPSHOT_EVERY=1000",
-        "    - STATE_ROOT=/data/state",
+        "    - STATE_DIR=/data/state",
         "    - PYTHONUNBUFFERED=1",
     ]
     eof_replicas = {
@@ -109,7 +109,7 @@ def generate_gateway(wanted_queries, replicas, result_dispatcher_count=1):
         "    - PYTHONUNBUFFERED=1",
         "    - SERVER_HOST=gateway",
         "    - SERVER_PORT=5678",
-        "    - RESULTS_QUEUE=results_queue",
+        "    - CLIENT_RESPONSES_QUEUE=results_queue",
         "    - RAW_ARTICLES_QUEUE=raw_articles_queue",
         f"    - QUERIES={queries_str}",
         "    - PERSISTENCE_DIRECTORY=/data/state/gateway",
@@ -718,9 +718,6 @@ def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count
     if heartbeat_targets:
         services[1] = inject_worker_heartbeat_env(services[1], heartbeat_targets, log_heartbeats=log_heartbeats)
         services[3:] = [inject_worker_heartbeat_env(s, heartbeat_targets, log_heartbeats=log_heartbeats) for s in services[3:]]
-    # Inyectamos monitoreo de heartbeats en gateway y todos los workers (excluimos client y rabbitmq)
-    services[1] = inject_worker_heartbeat_env(services[1])
-    services[3:] = [inject_worker_heartbeat_env(s) for s in services[3:]]
     services[3:] = [
         inject_result_affinity_env(s, result_dispatcher_count)
         for s in services[3:]

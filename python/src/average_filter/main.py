@@ -1,4 +1,5 @@
 import logging
+import os
 from common.base_worker import BaseWorker
 from common.message_protocol.external import Query
 from common.eof_coordinator.queue_eof_coordinator import QueueEofCoordinator
@@ -90,6 +91,7 @@ class AverageFilterWorker(BaseWorker):
         self.clients_average[client_id] = average
         logging.info(f"Client {client_id}: average={average}")
         for url, lenght in self.store.read_all(client_id):
+            self.heartbeat_sender.maybe_send()
             self._emit_if_above_average(client_id, url, lenght)
         self.store.delete(client_id)
 

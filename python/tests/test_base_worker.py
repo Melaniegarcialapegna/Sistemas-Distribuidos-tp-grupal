@@ -176,3 +176,72 @@ class TestBaseWorker(unittest.TestCase):
 
         self.assertEqual(self.worker.process_data.call_count, 3)
         self.assertEqual(self.worker.heartbeat_sender.maybe_send.call_count, 3)
+
+    def test_visit_disconnect_cleans_worker_and_coordinator_state(self):
+        from common.eof_coordinator.queue_eof_coordinator import QueueEofCoordinator
+        from common.message_protocol.msgtype import DisconnectMessageType
+
+        self.worker.eof_coordinator = QueueEofCoordinator("0", 1, lambda cid: None, lambda p, c: None)
+        self.worker._create_output_queue("q1")
+        self.worker.emit(1, "q1", ["item1"])
+        self.worker.emit(2, "q1", ["item2"])
+        self.worker.eof_coordinator.on_data_processed(1, 1)
+        self.worker.eof_coordinator.on_data_processed(2, 1)
+
+        self.worker.visit_disconnect(DisconnectMessageType([], 1))
+
+        self.assertNotIn(1, self.worker.outgoing_batches)
+        self.assertNotIn(1, self.worker.emitted_counts)
+        self.assertNotIn(1, self.worker.eof_coordinator._clients)
+        # Cliente 2 queda intacto
+        self.assertIn(2, self.worker.outgoing_batches)
+        self.assertIn(2, self.worker.emitted_counts)
+        self.assertIn(2, self.worker.eof_coordinator._clients)
+
+    def test_visit_disconnect_broadcasts_and_propagates_once(self):
+        from common.message_protocol.internal import TLVDeserializer
+        from common.message_protocol.msgtype import DisconnectMessageType
+
+        self.worker.input_handler = MagicMock()
+        self.worker.control_exchange_name = "ctrl_ex"
+        self.worker.control_routing_key = ""
+        self.worker._create_output_queue("q1")
+        self.worker._create_output_exchange("ex1", ["rk_0", "rk_1"])
+        self.worker._create_client_output_exchange("results_ex", "rd", 2)
+
+        self.mock_output_handler.reset_mock()
+        self.worker.visit_disconnect(DisconnectMessageType([], 1))
+
+        # Broadcast al control_exchange con marca ["control"]
+        self.worker.input_handler.send.assert_called_once()
+        ctrl_ex, ctrl_raw = self.worker.input_handler.send.call_args[0]
+        self.assertEqual(ctrl_ex, "ctrl_ex")
+        ctrl_msg = TLVDeserializer.deserialize_message(ctrl_raw)
+        self.assertIsInstance(ctrl_msg, DisconnectMessageType)
+        self.assertEqual(ctrl_msg.payload, ["control"])
+        self.assertEqual(ctrl_msg.from_client_id, 1)
+
+        # Propagación downstream: q1 (1) + ex1 (2) + results_ex solo owner (1) = 4
+        self.assertEqual(self.mock_output_handler.send.call_count, 4)
+
+        # Si vuelve a llegar el mismo disconnect (ej. propio broadcast), no reenvía
+        self.worker.input_handler.reset_mock()
+        self.mock_output_handler.reset_mock()
+        self.worker.visit_disconnect(DisconnectMessageType(["control"], 1))
+        self.worker.input_handler.send.assert_not_called()
+        self.mock_output_handler.send.assert_not_called()
+
+    def test_visit_disconnect_from_control_cleans_without_repropagating(self):
+        from common.message_protocol.msgtype import DisconnectMessageType
+
+        self.worker.input_handler = MagicMock()
+        self.worker.control_exchange_name = "ctrl_ex"
+        self.worker._create_output_queue("q1")
+        self.worker.emit(1, "q1", ["item1"])
+
+        self.mock_output_handler.reset_mock()
+        self.worker.visit_disconnect(DisconnectMessageType(["control"], 1))
+
+        self.assertNotIn(1, self.worker.outgoing_batches)
+        self.worker.input_handler.send.assert_not_called()
+        self.mock_output_handler.send.assert_not_called()

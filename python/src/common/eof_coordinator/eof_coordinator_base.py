@@ -39,6 +39,9 @@ class EofCoordinator(ABC):
     def on_batch_processed(self, client_id, seq):
         pass
 
+    def on_disconnect(self, client_id):
+        self._clients.pop(client_id, None)
+
     def already_processed(self, client_id, seq):
         return False
 

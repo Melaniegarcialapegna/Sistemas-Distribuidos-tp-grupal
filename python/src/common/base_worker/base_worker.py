@@ -168,6 +168,49 @@ class BaseWorker(ABC):
     def visit_control(self, control_message):
         self.eof_coordinator.on_control(control_message.payload, control_message.from_client_id)
 
+
+    def visit_disconnect(self, disconnect_message):
+        client_id = disconnect_message.from_client_id
+        logging.info(f"Client {client_id} disconnected.")
+        self.cleanup_client(client_id)
+        if not disconnect_message.payload:
+            self._broadcast_disconnect(client_id)
+            self._propagate_disconnect(client_id)
+
+    def _broadcast_disconnect(self, client_id):
+        control_exchange = getattr(self, "control_exchange_name", None)
+        if not control_exchange or self.input_handler is None:
+            return
+        serialized = message_protocol.internal.TLVSerializer.serialize_message(
+            msg.DisconnectMessageType(["control"], client_id)
+        )
+        self.input_handler.send(
+            control_exchange,
+            serialized,
+            routing_keys=[getattr(self, "control_routing_key", "")],
+        )
+
+    def _propagate_disconnect(self, client_id):
+        serialized = message_protocol.internal.TLVSerializer.serialize_message(
+            msg.DisconnectMessageType([], client_id)
+        )
+        for queue_name in self.output_queues:
+            self.output_handler.send(queue_name, serialized)
+        for exchange_name, r_keys in self.output_exchanges.items():
+            if exchange_name in self.client_exchanges:
+                owner_rk = self._client_routing_key(client_id, exchange_name)
+                self.output_handler.send(exchange_name, serialized, routing_keys=[owner_rk])
+            else:
+                for rk in r_keys:
+                    self.output_handler.send(exchange_name, serialized, routing_keys=[rk])
+
+    def cleanup_client(self, client_id):
+        """Limpia el estado en memoria del worker base y del coordinador para un cliente."""
+        self.outgoing_batches.pop(client_id, None)
+        self.emitted_counts.pop(client_id, None)
+        if self.eof_coordinator is not None:
+            self.eof_coordinator.on_disconnect(client_id)
+
     def _flush_all(self, client_id, total_batches=None):
         client_counts = self.emitted_counts.pop(client_id, {})
         result_replica_id = (

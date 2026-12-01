@@ -54,7 +54,7 @@ def _recover_max(state_manager, field):
     return value
 
 
-def handle_client_request(client_socket, message_handler_inst, lock):
+def handle_client_request(client_socket, message_handler_inst, lock, sigterm_received, finished_clients):
     external = message_protocol.external
     raw_queue = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, RAW_ARTICLES_QUEUE)
 
@@ -78,20 +78,28 @@ def handle_client_request(client_socket, message_handler_inst, lock):
                 raw_queue.send(eof_message)
                 with lock:
                     external.send_msg(client_socket, external.MsgType.ACK)
-                break
+                # break dejamos al hilo bloqueado hasta que el cliente se desconecte, esto permite detectar desconexiones post EOF
 
     except (socket.error, EOFError):
-        logging.error(f"The connection with client {message_handler_inst.client_id} was lost")
+        # si el cliente se desconecta avisamos que se desconecto, si recibimos alguna señal no lo hacemos porque ya estamos cerrando todo
+        finished = finished_clients.get(message_handler_inst.client_id, False)
+        if sigterm_received is not None and sigterm_received.value == 0 and not finished:
+            logging.error(f"The connection with client {message_handler_inst.client_id} was lost")
+            # ver si hace falta guardar el estado, creo que no porque el cliente no va a poder reconectarse
+            # entonces nunca se va a volver a levantar su estado y por ende no tiene sentido guardarlo (CREO)
+            finished_clients.pop(message_handler_inst.client_id, None)
+            raw_queue.send(message_handler_inst.serialize_disconnect_message())
     except Exception as e:
         logging.error(e)
     finally:
         message_handler_inst.close_state()
         raw_queue.close()
+        finished_clients.pop(message_handler_inst.client_id, None)
 
 
-def handle_client_response(client_list, reconnect_queue):
+def handle_client_response(client_list, reconnect_queue, finished_clients):
     responses_queue = middleware.MessageMiddlewareQueueRabbitMQ(MOM_HOST, CLIENT_RESPONSES_QUEUE)
-    forwarder = ResponseForwarder(client_list, RESPONSES_STATE_DIR, SNAPSHOT_EVERY)
+    forwarder = ResponseForwarder(client_list, finished_clients, RESPONSES_STATE_DIR, SNAPSHOT_EVERY)
     stopping = False
 
     def _stop_handler(signum, frame):
@@ -179,9 +187,10 @@ def main():
             client_list = manager.list()  # proxy compartido entre procesos
             reconnect_queue = manager.Queue()
             sigterm_received = manager.Value("c_short", 0)
+            finished_clients = manager.dict()
             with multiprocessing.Pool(processes=os.process_cpu_count()) as processes_pool:
                 response_task = processes_pool.apply_async(
-                    handle_client_response, (client_list, reconnect_queue)
+                    handle_client_response, (client_list, reconnect_queue, finished_clients)
                 )
 
                 if hb_config:
@@ -270,7 +279,7 @@ def main():
                             reconnect_queue.put(client_id)
                             processes_pool.apply_async(
                                 handle_client_request,
-                                (client_socket, message_handler_instance, lock),
+                                (client_socket, message_handler_instance, lock, sigterm_received, finished_clients),
                             )
                 finally:
                     try:

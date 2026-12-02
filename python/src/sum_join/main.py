@@ -30,10 +30,12 @@ class SumJoinWorker(StatefulWorker):
         self.average_routing_keys = [f"{AVERAGE_KEY_PREFIX}_{i}" for i in range(average_filter_amount)]
         self._create_output_exchange(average_exchange, self.average_routing_keys)
 
-        self.eof_coordinator = ExchangeEofCoordinator( 
+        self.eof_coordinator = ExchangeEofCoordinator(
             replica_id=replica_id,
             previous_stage_replicas=previous_stage_replicas,
             on_barrier=self._on_barrier,
+            state_dir=state_dir,
+            snapshot_every=snapshot_every,
         )
 
         self._sum_join_exchange = sum_join_exchange

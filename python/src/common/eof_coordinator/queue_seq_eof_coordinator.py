@@ -102,7 +102,7 @@ class QueueSeqEofCoordinator(EofCoordinator):
 
     # API para worker
 
-    def on_eof(self, client_id, total_seq):
+    def on_eof(self, client_id, total_seq, replica_id=None):
         self._publish_control([CONTROL_EOF, total_seq], client_id) 
 
     def on_disconnect(self, client_id):

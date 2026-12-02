@@ -15,7 +15,7 @@ class QueueEofCoordinator(EofCoordinator):
         super().__init__(replica_id, previous_stage_replicas, on_barrier)
         self._publish_control = publish_control # DOC: esto lo hago para invocar desde el coordinator una funcion del worker (que es el que tiene la comunicacion entre replicas)
 
-    def on_eof(self,client_id, count):
+    def on_eof(self, client_id, count, replica_id=None):
         """
         Notifies that an EOF has been received from a specific client and the count of messages sent by the previous stage.
         """

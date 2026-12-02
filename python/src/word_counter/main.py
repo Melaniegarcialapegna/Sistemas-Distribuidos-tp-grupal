@@ -37,7 +37,9 @@ class WordCounterWorker(StatefulWorker):
         self.eof_coordinator = ExchangeEofCoordinator(
             replica_id=replica_id,
             previous_stage_replicas=previous_stage_replicas,
-            on_barrier=self._on_barrier
+            on_barrier=self._on_barrier,
+            state_dir=state_dir,
+            snapshot_every=snapshot_every,
         )
         self._input_exchange_name = input_exchange_name
         self._input_routing_keys = [f"{input_exchange_prefix}_{replica_id}"]

@@ -167,7 +167,8 @@ class BaseWorker(ABC):
         self.eof_coordinator.on_batch_processed(client_id, batch_message.batch_id)
 
     def visit_eof(self, eof_message):
-        self.eof_coordinator.on_eof(eof_message.from_client_id, eof_message.payload[0])  # Notify that an EOF has been received with the count of messages processed
+        replica_id = str(eof_message.payload[1]) if len(eof_message.payload) > 1 else None
+        self.eof_coordinator.on_eof(eof_message.from_client_id, eof_message.payload[0], replica_id)  # Notify that an EOF has been received with the count of messages processed
 
     def visit_control(self, control_message):
         self.eof_coordinator.on_control(control_message.payload, control_message.from_client_id)
@@ -258,7 +259,9 @@ class BaseWorker(ABC):
             for rk in r_keys:
                 self.flush_batch(client_id, exchange_name, routing_keys=[rk])
                 count = client_counts.get((exchange_name, (rk,)), 0)
-                eof_message = msg.EOFMessageType([total_batches if carries_seq else count], client_id)
+                eof_message = msg.EOFMessageType(
+                    [total_batches if carries_seq else count, str(result_replica_id)], client_id
+                )
                 self.output_handler.send(
                     exchange_name,
                     message_protocol.internal.TLVSerializer.serialize_message(eof_message),

@@ -76,6 +76,7 @@ class Watchdog:
         self.is_electing: bool = False
         self.ok_received: bool = False
         self._election_generation: int = 0
+        self._next_election_time: float = 0.0
 
         # Estado en memoria: servicio => timestamp de último heartbeat recibido
         now = time.time()
@@ -590,7 +591,7 @@ class Watchdog:
                     )
                 finally:
                     with self._hb_lock:
-                        self.received_heartbeats[service] = time.now() + self.revive_grace_period
+                        self.received_heartbeats[service] = time.time() + self.revive_grace_period
                     with self._reviving_lock:
                         self._reviving_threads.pop(service, None)
                     # Tambien otorgamos gracia para no disparar revivals constantemente

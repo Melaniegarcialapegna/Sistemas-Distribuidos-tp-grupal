@@ -213,6 +213,9 @@ class TestWatchdog(unittest.TestCase):
                     break
         self.assertTrue(election_sent)
 
+        # Simulamos que watchdog_2 expiró su heartbeat antes de ganar la elección
+        wd.received_heartbeats["watchdog_2"] = 0
+
         # Disparamos el timer de timeout de elección (nadie respondió OK)
         _, timeout_cb = self.handler.scheduled_callbacks[-1]
         timeout_cb()
@@ -223,18 +226,17 @@ class TestWatchdog(unittest.TestCase):
 
         wd._join_revive_threads(timeout=2.0)
 
-        # Y revive al nodo 2 que estaba caído (status != "running")
+        # Y revive al nodo 2 cuyo heartbeat expiró
         self.mock_docker.containers.get.assert_called_with("watchdog_2")
-        self.mock_container.start.assert_called()
+        self.mock_container.restart.assert_called()
 
     def test_become_leader_does_not_restart_healthy_booting_higher_node(self):
-        # Si watchdog_2 ya está running y dentro de su ventana de gracia, no lo reinicia
-        self.mock_container.status = "running"
+        # Si watchdog_2 está dentro de su ventana de gracia, no consulta Docker ni lo reinicia
         wd = self._create_watchdog(replica_id=1, total_watchdogs=3, initial_grace_period=5.0)
 
         wd.become_leader()
 
-        self.mock_docker.containers.get.assert_called_with("watchdog_2")
+        self.mock_docker.containers.get.assert_not_called()
         self.mock_container.start.assert_not_called()
         self.mock_container.restart.assert_not_called()
 

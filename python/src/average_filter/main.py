@@ -54,6 +54,8 @@ class AverageFilterWorker(BaseWorker):
             replica_id=replica_id,
             previous_stage_replicas=sum_join_amount,
             on_barrier=self._on_total_barrier,
+            state_dir=state_dir,
+            snapshot_every=snapshot_every,
         )
 
         self.totals = InputStream("totals", exchange_coordinator, self._on_total_data, on_disconnect=self.visit_disconnect)
@@ -85,14 +87,18 @@ class AverageFilterWorker(BaseWorker):
             self.store.close_all()
         finally:
             try:
-                super().stop()
+                self.totals.coordinator.close()
             finally:
-                self.state_manager.close()
+                try:
+                    super().stop()
+                finally:
+                    self.state_manager.close()
 
     def start(self):
         try:
             self._start_heartbeat()
             self._recover_state()
+            self.totals.coordinator.recover()
         except Exception:
             self.stop()
             raise

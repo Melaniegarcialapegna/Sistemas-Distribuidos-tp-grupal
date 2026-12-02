@@ -47,16 +47,16 @@ class AverageFilterWorker(BaseWorker):
         self.eof_coordinator = queue_coordinator
 
         self.recent = InputStream(
-            "recent", queue_coordinator, self._on_recent_data, sequence_aware=True
+            "recent", queue_coordinator, self._on_recent_data, sequence_aware=True, on_disconnect=self.visit_disconnect
         )
 
         exchange_coordinator = ExchangeEofCoordinator(
             replica_id=replica_id,
             previous_stage_replicas=sum_join_amount,
-            on_barrier=self._on_total_barrier
+            on_barrier=self._on_total_barrier,
         )
 
-        self.totals = InputStream("totals", exchange_coordinator, self._on_total_data)
+        self.totals = InputStream("totals", exchange_coordinator, self._on_total_data, on_disconnect=self.visit_disconnect)
 
         self.input_handler = middleware.RabbitMQHandler(host)
         self.input_handler.subscribe_to_queue(recent_queue, self.recent.handle_message)
@@ -148,6 +148,17 @@ class AverageFilterWorker(BaseWorker):
         if client_id not in self.clients_average:
             self._set_average(client_id, 0)
         self._barrier_reached(client_id)
+
+    def cleanup_client(self, client_id):
+        self.clients_average.pop(client_id, None)
+        self.barriers.pop(client_id, None)
+        self.store.delete(client_id)
+        self.recent.coordinator.on_disconnect(client_id)
+        self.totals.coordinator.on_disconnect(client_id)
+        super().cleanup_client(client_id)
+        self._persist_state(
+            client_id, "clear_client", {"op": "clear_client", "client_id": client_id}
+        )
         
     #Helpers
 

@@ -37,6 +37,14 @@ class EOFMessageType(MessageType):
     def visit(self, visitor):
         return visitor.visit_eof(self)
 
+class DisconnectMessageType(MessageType):
+    """
+    Clase que representa un mensaje de desconexión.
+    """
+
+    def visit(self, visitor):
+        return visitor.visit_disconnect(self)
+
 class DataMessageType(MessageType):
     """
     Clase que representa un mensaje de datos.

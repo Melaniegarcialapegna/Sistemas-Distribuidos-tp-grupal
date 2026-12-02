@@ -51,24 +51,19 @@ services:
     - result_dispatcher_1
     - article_splitter_0
     - article_splitter_1
+    - article_splitter_2
     - year_filter_0
     - year_filter_1
+    - year_filter_2
     - language_filter_0
     - language_filter_1
+    - language_filter_2
     - biography_filter_0
     - biography_filter_1
+    - biography_filter_2
     - image_downloader_0
     - image_downloader_1
-    - tokenizer_0
-    - tokenizer_1
-    - sum_hasher_0
-    - sum_hasher_1
-    - sum_0
-    - sum_1
-    - sum_join_0
-    - sum_join_1
-    - average_filter_0
-    - average_filter_1
+    - image_downloader_2
     environment:
     - INPUT_FILE=/datasets/pruebas
     - OUTPUT_DIR=/output
@@ -76,7 +71,42 @@ services:
     - SERVER_HOST=gateway
     - SERVER_PORT=5678
     - ROW_BATCH_SIZE=1000
-    - QUERIES=1,2,5
+    - QUERIES=1,2
+    volumes:
+    - ./datasets:/datasets
+    - ./output/client_0:/output
+
+  client_1:
+    build:
+      context: ./src/
+      dockerfile: client/Dockerfile
+    container_name: client_1
+    depends_on:
+    - gateway
+    - result_dispatcher_0
+    - article_splitter_0
+    - article_splitter_1
+    - article_splitter_2
+    - year_filter_0
+    - year_filter_1
+    - year_filter_2
+    - language_filter_0
+    - language_filter_1
+    - language_filter_2
+    - biography_filter_0
+    - biography_filter_1
+    - biography_filter_2
+    - image_downloader_0
+    - image_downloader_1
+    - image_downloader_2
+    environment:
+    - INPUT_FILE=/datasets/pruebas
+    - OUTPUT_DIR=/output
+    - PYTHONUNBUFFERED=1
+    - SERVER_HOST=gateway
+    - SERVER_PORT=5678
+    - ROW_BATCH_SIZE=1000
+    - QUERIES=1,2
     volumes:
     - ./datasets:/datasets
     - ./output/client_1:/output
@@ -102,12 +132,11 @@ services:
     - SERVER_PORT=5678
     - CLIENT_RESPONSES_QUEUE=client_responses_queue
     - RAW_ARTICLES_QUEUE=raw_articles_queue
-    - QUERIES=1,2,5
+    - QUERIES=1,2
     - PERSISTENCE_DIRECTORY=/data/state/gateway
     - SNAPSHOT_EVERY=1000
-    - Q1_EOF_EXPECTED=2
-    - Q2_EOF_EXPECTED=2
-    - Q5_EOF_EXPECTED=2
+    - Q1_EOF_EXPECTED=1
+    - Q2_EOF_EXPECTED=1
 
   rabbitmq:
     build:
@@ -145,40 +174,12 @@ services:
     - CLIENT_RESPONSES_QUEUE=client_responses_queue
     - RESULTS_EXCHANGE_NAME=results_exchange
     - RESULTS_ROUTING_KEY_PREFIX=result_dispatcher
-    - QUERIES=1,2,5
+    - QUERIES=1,2
     - SNAPSHOT_EVERY=1000
     - STATE_DIR=/data/state
     - PYTHONUNBUFFERED=1
-    - Q1_EOF_EXPECTED=2
-    - Q2_EOF_EXPECTED=2
-    - Q5_EOF_EXPECTED=2
-
-  result_dispatcher_1:
-    build:
-      context: ./src/
-      dockerfile: result_dispatcher/Dockerfile
-    container_name: result_dispatcher_1
-    depends_on:
-      rabbitmq:
-        condition: service_healthy
-    volumes:
-    - ./state/result_dispatcher_1:/data/state/result_dispatcher_1
-    environment:
-    - SERVICE_NAME=result_dispatcher_1
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000
-    - HEARTBEAT_INTERVAL=1.0
-    - REPLICA_ID=1
-    - RABBITMQ_HOST=rabbitmq
-    - CLIENT_RESPONSES_QUEUE=client_responses_queue
-    - RESULTS_EXCHANGE_NAME=results_exchange
-    - RESULTS_ROUTING_KEY_PREFIX=result_dispatcher
-    - QUERIES=1,2,5
-    - SNAPSHOT_EVERY=1000
-    - STATE_DIR=/data/state
-    - PYTHONUNBUFFERED=1
-    - Q1_EOF_EXPECTED=2
-    - Q2_EOF_EXPECTED=2
-    - Q5_EOF_EXPECTED=2
+    - Q1_EOF_EXPECTED=3
+    - Q2_EOF_EXPECTED=3
 
   article_splitter_0:
     build:
@@ -213,10 +214,33 @@ services:
         condition: service_healthy
     environment:
     - SERVICE_NAME=article_splitter_1
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
     - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=1
+    - INPUT_QUEUE_NAME=raw_articles_queue
+    - YEAR_OUTPUT_QUEUE_NAME=year_filter_queue
+    - TOKENIZER_OUTPUT_QUEUE_NAME=tokenizer_queue
+    - CONTROL_EXCHANGE_NAME=article_splitter_control
+    - CONTROL_ROUTING_KEY=
+    - RABBITMQ_HOST=rabbitmq
+    - PREVIOUS_STAGE_REPLICAS=1
+    - PYTHONUNBUFFERED=1
+
+  article_splitter_2:
+    build:
+      context: ./src/
+      dockerfile: article_splitter/Dockerfile
+    container_name: article_splitter_2
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    environment:
+    - SERVICE_NAME=article_splitter_2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
+    - HEARTBEAT_INTERVAL=1.0
+    - BATCH_SIZE=100
+    - REPLICA_ID=2
     - INPUT_QUEUE_NAME=raw_articles_queue
     - YEAR_OUTPUT_QUEUE_NAME=year_filter_queue
     - TOKENIZER_OUTPUT_QUEUE_NAME=tokenizer_queue
@@ -236,9 +260,13 @@ services:
         condition: service_started
       article_splitter_1:
         condition: service_started
+      article_splitter_2:
+        condition: service_started
       language_filter_0:
         condition: service_started
       language_filter_1:
+        condition: service_started
+      language_filter_2:
         condition: service_started
     environment:
     - SERVICE_NAME=year_filter_0
@@ -249,12 +277,12 @@ services:
     - INPUT_QUEUE_NAME=year_filter_queue
     - Q1_OUTPUT_EXCHANGE_NAME=article_language_exchange
     - Q1_OUTPUT_ROUTING_KEY_PREFIX=article_language
-    - Q1_NEXT_STAGE_REPLICAS=2
+    - Q1_NEXT_STAGE_REPLICAS=3
     - Q2_OUTPUT_QUEUE_NAME=article_sections_queue
     - CONTROL_EXCHANGE_NAME=year_filter_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=rabbitmq
-    - PREVIOUS_STAGE_REPLICAS=2
+    - PREVIOUS_STAGE_REPLICAS=3
     - PYTHONUNBUFFERED=1
 
   year_filter_1:
@@ -267,25 +295,64 @@ services:
         condition: service_started
       article_splitter_1:
         condition: service_started
+      article_splitter_2:
+        condition: service_started
       language_filter_0:
         condition: service_started
       language_filter_1:
         condition: service_started
+      language_filter_2:
+        condition: service_started
     environment:
     - SERVICE_NAME=year_filter_1
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
     - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=1
     - INPUT_QUEUE_NAME=year_filter_queue
     - Q1_OUTPUT_EXCHANGE_NAME=article_language_exchange
     - Q1_OUTPUT_ROUTING_KEY_PREFIX=article_language
-    - Q1_NEXT_STAGE_REPLICAS=2
+    - Q1_NEXT_STAGE_REPLICAS=3
     - Q2_OUTPUT_QUEUE_NAME=article_sections_queue
     - CONTROL_EXCHANGE_NAME=year_filter_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=rabbitmq
-    - PREVIOUS_STAGE_REPLICAS=2
+    - PREVIOUS_STAGE_REPLICAS=3
+    - PYTHONUNBUFFERED=1
+
+  year_filter_2:
+    build:
+      context: ./src/
+      dockerfile: year_filter/Dockerfile
+    container_name: year_filter_2
+    depends_on:
+      article_splitter_0:
+        condition: service_started
+      article_splitter_1:
+        condition: service_started
+      article_splitter_2:
+        condition: service_started
+      language_filter_0:
+        condition: service_started
+      language_filter_1:
+        condition: service_started
+      language_filter_2:
+        condition: service_started
+    environment:
+    - SERVICE_NAME=year_filter_2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
+    - HEARTBEAT_INTERVAL=1.0
+    - BATCH_SIZE=100
+    - REPLICA_ID=2
+    - INPUT_QUEUE_NAME=year_filter_queue
+    - Q1_OUTPUT_EXCHANGE_NAME=article_language_exchange
+    - Q1_OUTPUT_ROUTING_KEY_PREFIX=article_language
+    - Q1_NEXT_STAGE_REPLICAS=3
+    - Q2_OUTPUT_QUEUE_NAME=article_sections_queue
+    - CONTROL_EXCHANGE_NAME=year_filter_control
+    - CONTROL_ROUTING_KEY=
+    - RABBITMQ_HOST=rabbitmq
+    - PREVIOUS_STAGE_REPLICAS=3
     - PYTHONUNBUFFERED=1
 
   language_filter_0:
@@ -310,7 +377,7 @@ services:
     - CONTROL_EXCHANGE_NAME=language_filter_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=rabbitmq
-    - PREVIOUS_STAGE_REPLICAS=2
+    - PREVIOUS_STAGE_REPLICAS=3
     - PYTHONUNBUFFERED=1
 
   language_filter_1:
@@ -323,9 +390,9 @@ services:
         condition: service_healthy
     environment:
     - RESULTS_EXCHANGE_NAME=results_exchange
-    - RESULT_DISPATCHERS=2
+    - RESULT_DISPATCHERS=1
     - SERVICE_NAME=language_filter_1
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
     - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=1
@@ -335,7 +402,32 @@ services:
     - CONTROL_EXCHANGE_NAME=language_filter_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=rabbitmq
-    - PREVIOUS_STAGE_REPLICAS=2
+    - PREVIOUS_STAGE_REPLICAS=3
+    - PYTHONUNBUFFERED=1
+
+  language_filter_2:
+    build:
+      context: ./src/
+      dockerfile: language_filter/Dockerfile
+    container_name: language_filter_2
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    environment:
+    - RESULTS_EXCHANGE_NAME=results_exchange
+    - RESULT_DISPATCHERS=1
+    - SERVICE_NAME=language_filter_2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
+    - HEARTBEAT_INTERVAL=1.0
+    - BATCH_SIZE=100
+    - REPLICA_ID=2
+    - INPUT_EXCHANGE_NAME=article_language_exchange
+    - INPUT_ROUTING_KEY_PREFIX=article_language
+    - Q1_OUTPUT_QUEUE_NAME=results_queue
+    - CONTROL_EXCHANGE_NAME=language_filter_control
+    - CONTROL_ROUTING_KEY=
+    - RABBITMQ_HOST=rabbitmq
+    - PREVIOUS_STAGE_REPLICAS=3
     - PYTHONUNBUFFERED=1
 
   biography_filter_0:
@@ -348,9 +440,13 @@ services:
         condition: service_started
       year_filter_1:
         condition: service_started
+      year_filter_2:
+        condition: service_started
       image_downloader_0:
         condition: service_started
       image_downloader_1:
+        condition: service_started
+      image_downloader_2:
         condition: service_started
     environment:
     - SERVICE_NAME=biography_filter_0
@@ -361,11 +457,11 @@ services:
     - INPUT_QUEUE_NAME=article_sections_queue
     - Q2_OUTPUT_EXCHANGE_NAME=image_exchange
     - Q2_OUTPUT_ROUTING_KEY_PREFIX=image
-    - Q2_NEXT_STAGE_REPLICAS=2
+    - Q2_NEXT_STAGE_REPLICAS=3
     - CONTROL_EXCHANGE_NAME=biography_filter_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=rabbitmq
-    - PREVIOUS_STAGE_REPLICAS=2
+    - PREVIOUS_STAGE_REPLICAS=3
     - PYTHONUNBUFFERED=1
 
   biography_filter_1:
@@ -378,24 +474,62 @@ services:
         condition: service_started
       year_filter_1:
         condition: service_started
+      year_filter_2:
+        condition: service_started
       image_downloader_0:
         condition: service_started
       image_downloader_1:
         condition: service_started
+      image_downloader_2:
+        condition: service_started
     environment:
     - SERVICE_NAME=biography_filter_1
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
     - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=1
     - INPUT_QUEUE_NAME=article_sections_queue
     - Q2_OUTPUT_EXCHANGE_NAME=image_exchange
     - Q2_OUTPUT_ROUTING_KEY_PREFIX=image
-    - Q2_NEXT_STAGE_REPLICAS=2
+    - Q2_NEXT_STAGE_REPLICAS=3
     - CONTROL_EXCHANGE_NAME=biography_filter_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=rabbitmq
-    - PREVIOUS_STAGE_REPLICAS=2
+    - PREVIOUS_STAGE_REPLICAS=3
+    - PYTHONUNBUFFERED=1
+
+  biography_filter_2:
+    build:
+      context: ./src/
+      dockerfile: biography_filter/Dockerfile
+    container_name: biography_filter_2
+    depends_on:
+      year_filter_0:
+        condition: service_started
+      year_filter_1:
+        condition: service_started
+      year_filter_2:
+        condition: service_started
+      image_downloader_0:
+        condition: service_started
+      image_downloader_1:
+        condition: service_started
+      image_downloader_2:
+        condition: service_started
+    environment:
+    - SERVICE_NAME=biography_filter_2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
+    - HEARTBEAT_INTERVAL=1.0
+    - BATCH_SIZE=100
+    - REPLICA_ID=2
+    - INPUT_QUEUE_NAME=article_sections_queue
+    - Q2_OUTPUT_EXCHANGE_NAME=image_exchange
+    - Q2_OUTPUT_ROUTING_KEY_PREFIX=image
+    - Q2_NEXT_STAGE_REPLICAS=3
+    - CONTROL_EXCHANGE_NAME=biography_filter_control
+    - CONTROL_ROUTING_KEY=
+    - RABBITMQ_HOST=rabbitmq
+    - PREVIOUS_STAGE_REPLICAS=3
     - PYTHONUNBUFFERED=1
 
   image_downloader_0:
@@ -420,7 +554,7 @@ services:
     - CONTROL_EXCHANGE_NAME=image_downloader_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=rabbitmq
-    - PREVIOUS_STAGE_REPLICAS=2
+    - PREVIOUS_STAGE_REPLICAS=3
     - PYTHONUNBUFFERED=1
 
   image_downloader_1:
@@ -433,9 +567,9 @@ services:
         condition: service_healthy
     environment:
     - RESULTS_EXCHANGE_NAME=results_exchange
-    - RESULT_DISPATCHERS=2
+    - RESULT_DISPATCHERS=1
     - SERVICE_NAME=image_downloader_1
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
     - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=1
@@ -445,298 +579,33 @@ services:
     - CONTROL_EXCHANGE_NAME=image_downloader_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=rabbitmq
-    - PREVIOUS_STAGE_REPLICAS=2
+    - PREVIOUS_STAGE_REPLICAS=3
     - PYTHONUNBUFFERED=1
 
-  tokenizer_0:
+  image_downloader_2:
     build:
       context: ./src/
-      dockerfile: tokenizer/Dockerfile
-    container_name: tokenizer_0
-    depends_on:
-      rabbitmq:
-        condition: service_healthy
-      article_splitter_0:
-        condition: service_started
-      article_splitter_1:
-        condition: service_started
-    environment:
-    - SERVICE_NAME=tokenizer_0
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000
-    - HEARTBEAT_INTERVAL=1.0
-    - BATCH_SIZE=100
-    - REPLICA_ID=0
-    - INPUT_QUEUE_NAME=tokenizer_queue
-    - Q3_4_OUTPUT_QUEUE_NAME=words_without_stopwords_queue
-    - Q5_SUM_OUTPUT_QUEUE_NAME=abstracts_length_queue
-    - Q5_AVERAGE_FILTER_OUTPUT_QUEUE_NAME=recent_queue
-    - CONTROL_EXCHANGE_NAME=tokenizer_control
-    - CONTROL_ROUTING_KEY=
-    - RABBITMQ_HOST=rabbitmq
-    - PREVIOUS_STAGE_REPLICAS=2
-    - PYTHONUNBUFFERED=1
-
-  tokenizer_1:
-    build:
-      context: ./src/
-      dockerfile: tokenizer/Dockerfile
-    container_name: tokenizer_1
-    depends_on:
-      rabbitmq:
-        condition: service_healthy
-      article_splitter_0:
-        condition: service_started
-      article_splitter_1:
-        condition: service_started
-    environment:
-    - SERVICE_NAME=tokenizer_1
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000
-    - HEARTBEAT_INTERVAL=1.0
-    - BATCH_SIZE=100
-    - REPLICA_ID=1
-    - INPUT_QUEUE_NAME=tokenizer_queue
-    - Q3_4_OUTPUT_QUEUE_NAME=words_without_stopwords_queue
-    - Q5_SUM_OUTPUT_QUEUE_NAME=abstracts_length_queue
-    - Q5_AVERAGE_FILTER_OUTPUT_QUEUE_NAME=recent_queue
-    - CONTROL_EXCHANGE_NAME=tokenizer_control
-    - CONTROL_ROUTING_KEY=
-    - RABBITMQ_HOST=rabbitmq
-    - PREVIOUS_STAGE_REPLICAS=2
-    - PYTHONUNBUFFERED=1
-
-  sum_hasher_0:
-    build:
-      context: ./src/
-      dockerfile: sum_hasher/Dockerfile
-    container_name: sum_hasher_0
-    depends_on:
-      rabbitmq:
-        condition: service_healthy
-      tokenizer_0:
-        condition: service_started
-      tokenizer_1:
-        condition: service_started
-    environment:
-    - SERVICE_NAME=sum_hasher_0
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000
-    - HEARTBEAT_INTERVAL=1.0
-    - REPLICA_ID=0
-    - INPUT_QUEUE_NAME=abstracts_length_queue
-    - OUTPUT_EXCHANGE_NAME=affinity_articles_exchange
-    - OUTPUT_ROUTING_KEY_PREFIX=affinity_articles
-    - CONTROL_EXCHANGE_NAME=sum_hasher_control
-    - CONTROL_ROUTING_KEY=
-    - RABBITMQ_HOST=rabbitmq
-    - PREVIOUS_STAGE_REPLICAS=2
-    - NEXT_STAGE_REPLICAS=2
-    - BATCH_SIZE=100
-    - PYTHONUNBUFFERED=1
-
-  sum_hasher_1:
-    build:
-      context: ./src/
-      dockerfile: sum_hasher/Dockerfile
-    container_name: sum_hasher_1
-    depends_on:
-      rabbitmq:
-        condition: service_healthy
-      tokenizer_0:
-        condition: service_started
-      tokenizer_1:
-        condition: service_started
-    environment:
-    - SERVICE_NAME=sum_hasher_1
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000
-    - HEARTBEAT_INTERVAL=1.0
-    - REPLICA_ID=1
-    - INPUT_QUEUE_NAME=abstracts_length_queue
-    - OUTPUT_EXCHANGE_NAME=affinity_articles_exchange
-    - OUTPUT_ROUTING_KEY_PREFIX=affinity_articles
-    - CONTROL_EXCHANGE_NAME=sum_hasher_control
-    - CONTROL_ROUTING_KEY=
-    - RABBITMQ_HOST=rabbitmq
-    - PREVIOUS_STAGE_REPLICAS=2
-    - NEXT_STAGE_REPLICAS=2
-    - BATCH_SIZE=100
-    - PYTHONUNBUFFERED=1
-
-  sum_0:
-    build:
-      context: ./src/
-      dockerfile: sum/Dockerfile
-    container_name: sum_0
-    depends_on:
-      rabbitmq:
-        condition: service_healthy
-      sum_hasher_0:
-        condition: service_started
-      sum_hasher_1:
-        condition: service_started
-      sum_join_0:
-        condition: service_started
-      sum_join_1:
-        condition: service_started
-    environment:
-    - SERVICE_NAME=sum_0
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000
-    - HEARTBEAT_INTERVAL=1.0
-    - RABBITMQ_HOST=rabbitmq
-    - REPLICA_ID=0
-    - PREVIOUS_STAGE_REPLICAS=2
-    - INPUT_EXCHANGE_NAME=affinity_articles_exchange
-    - INPUT_EXCHANGE_PREFIX=affinity_articles
-    - SUM_JOIN_EXCHANGE=sum_join
-    - SUM_JOIN_AMOUNT=2
-    - BATCH_SIZE=100
-    - PYTHONUNBUFFERED=1
-    volumes:
-        - ./state:/data/state
-
-  sum_1:
-    build:
-      context: ./src/
-      dockerfile: sum/Dockerfile
-    container_name: sum_1
-    depends_on:
-      rabbitmq:
-        condition: service_healthy
-      sum_hasher_0:
-        condition: service_started
-      sum_hasher_1:
-        condition: service_started
-      sum_join_0:
-        condition: service_started
-      sum_join_1:
-        condition: service_started
-    environment:
-    - SERVICE_NAME=sum_1
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000
-    - HEARTBEAT_INTERVAL=1.0
-    - RABBITMQ_HOST=rabbitmq
-    - REPLICA_ID=1
-    - PREVIOUS_STAGE_REPLICAS=2
-    - INPUT_EXCHANGE_NAME=affinity_articles_exchange
-    - INPUT_EXCHANGE_PREFIX=affinity_articles
-    - SUM_JOIN_EXCHANGE=sum_join
-    - SUM_JOIN_AMOUNT=2
-    - BATCH_SIZE=100
-    - PYTHONUNBUFFERED=1
-    volumes:
-        - ./state:/data/state
-
-  sum_join_0:
-    build:
-      context: ./src/
-      dockerfile: sum_join/Dockerfile
-    container_name: sum_join_0
-    depends_on:
-      rabbitmq:
-        condition: service_healthy
-      average_filter_0:
-        condition: service_started
-      average_filter_1:
-        condition: service_started
-    environment:
-    - SERVICE_NAME=sum_join_0
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000
-    - HEARTBEAT_INTERVAL=1.0
-    - RABBITMQ_HOST=rabbitmq
-    - REPLICA_ID=0
-    - PREVIOUS_STAGE_REPLICAS=2
-    - SUM_JOIN_EXCHANGE=sum_join
-    - AVERAGE_EXCHANGE=average
-    - AVERAGE_FILTER_AMOUNT=2
-    - BATCH_SIZE=10
-    - PYTHONUNBUFFERED=1
-    volumes:
-      - ./state:/data/state
-
-  sum_join_1:
-    build:
-      context: ./src/
-      dockerfile: sum_join/Dockerfile
-    container_name: sum_join_1
-    depends_on:
-      rabbitmq:
-        condition: service_healthy
-      average_filter_0:
-        condition: service_started
-      average_filter_1:
-        condition: service_started
-    environment:
-    - SERVICE_NAME=sum_join_1
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000
-    - HEARTBEAT_INTERVAL=1.0
-    - RABBITMQ_HOST=rabbitmq
-    - REPLICA_ID=1
-    - PREVIOUS_STAGE_REPLICAS=2
-    - SUM_JOIN_EXCHANGE=sum_join
-    - AVERAGE_EXCHANGE=average
-    - AVERAGE_FILTER_AMOUNT=2
-    - BATCH_SIZE=10
-    - PYTHONUNBUFFERED=1
-    volumes:
-      - ./state:/data/state
-
-  average_filter_0:
-    build:
-      context: ./src/
-      dockerfile: average_filter/Dockerfile
-    container_name: average_filter_0
+      dockerfile: image_downloader/Dockerfile
+    container_name: image_downloader_2
     depends_on:
       rabbitmq:
         condition: service_healthy
     environment:
     - RESULTS_EXCHANGE_NAME=results_exchange
-    - RESULT_DISPATCHERS=2
-    - SERVICE_NAME=average_filter_0
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000
+    - RESULT_DISPATCHERS=1
+    - SERVICE_NAME=image_downloader_2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
     - HEARTBEAT_INTERVAL=1.0
+    - BATCH_SIZE=100
+    - REPLICA_ID=2
+    - INPUT_EXCHANGE_NAME=image_exchange
+    - INPUT_ROUTING_KEY_PREFIX=image
+    - Q2_OUTPUT_QUEUE_NAME=results_queue
+    - CONTROL_EXCHANGE_NAME=image_downloader_control
+    - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=rabbitmq
-    - BATCH_SIZE=10
-    - REPLICA_ID=0
-    - CONTROL_EXCHANGE_NAME=average_filter_control
-    - RECENT_QUEUE_NAME=recent_queue
-    - AVERAGE_EXCHANGE=average
-    - RESULTS_QUEUE_NAME=results_queue
-    - TOKENIZER_REPLICAS=2
-    - SUM_JOIN_AMOUNT=2
-    - STATE_ROOT=/data/state
-    - STORE_PATH=/tmp/average_filter_store_0
+    - PREVIOUS_STAGE_REPLICAS=3
     - PYTHONUNBUFFERED=1
-    volumes:
-    - ./state/average_filter_0:/data/state/average_filter_0
-    - ./state/average_filter_0:/tmp/average_filter_store_0
-
-  average_filter_1:
-    build:
-      context: ./src/
-      dockerfile: average_filter/Dockerfile
-    container_name: average_filter_1
-    depends_on:
-      rabbitmq:
-        condition: service_healthy
-    environment:
-    - RESULTS_EXCHANGE_NAME=results_exchange
-    - RESULT_DISPATCHERS=2
-    - SERVICE_NAME=average_filter_1
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000
-    - HEARTBEAT_INTERVAL=1.0
-    - RABBITMQ_HOST=rabbitmq
-    - BATCH_SIZE=10
-    - REPLICA_ID=1
-    - CONTROL_EXCHANGE_NAME=average_filter_control
-    - RECENT_QUEUE_NAME=recent_queue
-    - AVERAGE_EXCHANGE=average
-    - RESULTS_QUEUE_NAME=results_queue
-    - TOKENIZER_REPLICAS=2
-    - SUM_JOIN_AMOUNT=2
-    - STATE_ROOT=/data/state
-    - STORE_PATH=/tmp/average_filter_store_1
-    - PYTHONUNBUFFERED=1
-    volumes:
-    - ./state/average_filter_1:/data/state/average_filter_1
-    - ./state/average_filter_1:/tmp/average_filter_store_1
 
   watchdog_0:
     build:
@@ -760,7 +629,7 @@ services:
     - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000
     - HEARTBEAT_UDP_PORT=9000
     - WATCHDOG_EXCHANGE_NAME=watchdog_exchange
-    - WATCHLIST=gateway,result_dispatcher_0,result_dispatcher_1,article_splitter_0,article_splitter_1,year_filter_0,year_filter_1,language_filter_0,language_filter_1,biography_filter_0,biography_filter_1,image_downloader_0,image_downloader_1,tokenizer_0,tokenizer_1,sum_hasher_0,sum_hasher_1,sum_0,sum_1,sum_join_0,sum_join_1,average_filter_0,average_filter_1
+    - WATCHLIST=gateway,result_dispatcher_0,article_splitter_0,article_splitter_1,article_splitter_2,year_filter_0,year_filter_1,year_filter_2,language_filter_0,language_filter_1,language_filter_2,biography_filter_0,biography_filter_1,biography_filter_2,image_downloader_0,image_downloader_1,image_downloader_2
     - PYTHONUNBUFFERED=1
     networks:
       default:
@@ -788,11 +657,39 @@ services:
     - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000
     - HEARTBEAT_UDP_PORT=9000
     - WATCHDOG_EXCHANGE_NAME=watchdog_exchange
-    - WATCHLIST=gateway,result_dispatcher_0,result_dispatcher_1,article_splitter_0,article_splitter_1,year_filter_0,year_filter_1,language_filter_0,language_filter_1,biography_filter_0,biography_filter_1,image_downloader_0,image_downloader_1,tokenizer_0,tokenizer_1,sum_hasher_0,sum_hasher_1,sum_0,sum_1,sum_join_0,sum_join_1,average_filter_0,average_filter_1
+    - WATCHLIST=gateway,result_dispatcher_0,article_splitter_0,article_splitter_1,article_splitter_2,year_filter_0,year_filter_1,year_filter_2,language_filter_0,language_filter_1,language_filter_2,biography_filter_0,biography_filter_1,biography_filter_2,image_downloader_0,image_downloader_1,image_downloader_2
     - PYTHONUNBUFFERED=1
     networks:
       default:
         ipv4_address: 172.28.1.11
+
+  watchdog_2:
+    build:
+      context: ./src/
+      dockerfile: watchdog/Dockerfile
+    container_name: watchdog_2
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    volumes:
+    - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+    - RABBITMQ_HOST=rabbitmq
+    - REPLICA_ID=2
+    - TOTAL_WATCHDOGS=3
+    - HEARTBEAT_INTERVAL=1.0
+    - HEARTBEAT_TIMEOUT=5.0
+    - INITIAL_GRACE_PERIOD=5.0
+    - REVIVE_GRACE_PERIOD=5.0
+    - ELECTION_TIMEOUT=2.0
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
+    - HEARTBEAT_UDP_PORT=9000
+    - WATCHDOG_EXCHANGE_NAME=watchdog_exchange
+    - WATCHLIST=gateway,result_dispatcher_0,article_splitter_0,article_splitter_1,article_splitter_2,year_filter_0,year_filter_1,year_filter_2,language_filter_0,language_filter_1,language_filter_2,biography_filter_0,biography_filter_1,biography_filter_2,image_downloader_0,image_downloader_1,image_downloader_2
+    - PYTHONUNBUFFERED=1
+    networks:
+      default:
+        ipv4_address: 172.28.1.12
 
 networks:
   default:

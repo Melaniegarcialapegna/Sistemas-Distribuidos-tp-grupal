@@ -1,5 +1,5 @@
 from common.message_protocol.internal import TLVSerializer
-from common.message_protocol.msgtype import EOFMessageType
+from common.message_protocol.msgtype import DisconnectMessageType, EOFMessageType
 from common.persistence import StateManager
 
 
@@ -45,6 +45,9 @@ class MessageHandler:
     def serialize_eof_message(self):
         return self._eof(self.sent_batches)
 
+    def serialize_disconnect_message(self):
+        return self._disconnect()
+
     # Helpers
 
     def _batch(self, raw_bytes,seq):
@@ -52,3 +55,6 @@ class MessageHandler:
 
     def _eof(self, count):
         return TLVSerializer.serialize_message(EOFMessageType([count], self.client_id))
+
+    def _disconnect(self):
+        return TLVSerializer.serialize_message(DisconnectMessageType([], self.client_id))

@@ -70,6 +70,12 @@ class WordCounterWorker(StatefulWorker):
             )
         self._record_batch_delta(client_id, word, eng_count, fre_count, entry[1], article_id)
 
+    def cleanup_client(self, client_id):
+        self.data.pop(client_id, None)
+        self._pending_deltas.pop(client_id, None)
+        super().cleanup_client(client_id)
+        self.update_state(client_id, "done", {"op": "client_done", "client_id": client_id})
+
     def _on_barrier(self, client_id):
         logging.info(f"Client {client_id}: barrier reached, flushing data")
         client_counts = self.data.pop(client_id, {}) # Obtenemos y eliminamos los datos del cliente, nos devuelve un diccionario {word: [WordItem, sent]}

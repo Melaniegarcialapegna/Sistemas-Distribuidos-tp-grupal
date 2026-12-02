@@ -49,6 +49,13 @@ class SumJoinWorker(StatefulWorker):
         seen_replicas.add(replica_id)
         self._record_batch_delta(client_id, partial_len, partial_abstracts, replica_id)
 
+    def cleanup_client(self, client_id):
+        self.totals.pop(client_id, None)
+        self.seen_replicas.pop(client_id, None)
+        self._pending_deltas.pop(client_id, None)
+        super().cleanup_client(client_id)
+        self.update_state(client_id, "done", {"op": "client_done", "client_id": client_id})
+
     def _on_barrier(self,client_id):
         if client_id in self.totals:
             total_len, total_abstracts = self.totals.pop(client_id)

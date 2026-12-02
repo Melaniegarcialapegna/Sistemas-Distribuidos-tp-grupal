@@ -15,8 +15,9 @@ class ResponseForwarder:
     mensajes en _pending en orden FIFO y los persiste en el WAL para entregarlos apenas reconecte.
     """
 
-    def __init__(self, client_list, state_dir=None, snapshot_every=1000):
+    def __init__(self, client_list, finished_client_flags, state_dir=None, snapshot_every=1000):
         self.client_list = client_list  # proxy compartido: [[handler, socket, lock], ...]
+        self.finished_client_flags = finished_client_flags  # proxy compartido: {client_id: True/False}
         self._clients = {}              # {client_id: (socket, lock)}
         self._delivered = {}            # {client_id: {key}}
         self._pending = {}              # {client_id: [(raw, final, key), ...]}
@@ -37,10 +38,14 @@ class ResponseForwarder:
             logging.info(f"Client {client_id}: duplicado {key} descartado")
             return
 
+        if key == 'disconnect':
+            self._finish(client_id)
+            return
+        
         if client_id in self._pending:
             self.flush_client(client_id)
 
-        if client_id in self._pending or not self._send(client_id, raw):
+        if client_id in self._pending or not self._send(client_id, raw, final):
             self._enqueue_pending(client_id, raw, final, key)
             return
 
@@ -55,7 +60,7 @@ class ResponseForwarder:
 
         while queue:
             raw, final, key = queue[0]
-            if not self._send(client_id, raw):
+            if not self._send(client_id, raw, final):
                 break
             queue.pop(0)
             self._mark_sent(client_id, key, final)
@@ -89,7 +94,7 @@ class ResponseForwarder:
         if final:
             self._finish(client_id)
 
-    def _send(self, client_id, raw):
+    def _send(self, client_id, raw, final=False):
         client = self._find_client(client_id)
         if client is None:
             logging.warning(f"Client {client_id} is not connected: response buffered")
@@ -97,10 +102,15 @@ class ResponseForwarder:
         client_socket, lock = client
         try:
             with lock:
+                if final:
+                    self.finished_client_flags[client_id] = True
                 client_socket.sendall(raw)
             return True
         except OSError as e:
             logging.warning(f"Could not send a response to client {client_id}: {e}")
+            if self.finished_client_flags.get(client_id):
+                logging.warning(f"Client {client_id} was marked as finished, but the connection is lost. Marking as not finished.")
+                self.finished_client_flags[client_id] = False
             self._clients.pop(client_id, None)
         return False
 

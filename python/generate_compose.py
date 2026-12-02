@@ -65,13 +65,16 @@ def generate_rabbitmq():
       timeout: 3s
     ports:
     - 5672:5672
-    - 15672:15672"""
+    - 15672:15672
+    networks:
+      default:
+        ipv4_address: 172.28.1.2"""
 
 
 def generate_result_dispatchers(count, wanted_queries, replicas):
     blocks = []
     env = [
-        "    - RABBITMQ_HOST=rabbitmq",
+        "    - RABBITMQ_HOST=172.28.1.2",
         f"    - CLIENT_RESPONSES_QUEUE={CLIENT_RESPONSES_QUEUE}",
         "    - RESULTS_EXCHANGE_NAME=results_exchange",
         "    - RESULTS_ROUTING_KEY_PREFIX=result_dispatcher",
@@ -109,7 +112,7 @@ def generate_result_dispatchers(count, wanted_queries, replicas):
 def generate_gateway(wanted_queries, replicas, result_dispatcher_count=1):
     queries_str = ",".join(str(q) for q in sorted(wanted_queries))
     env_lines = [
-        "    - RABBITMQ_HOST=rabbitmq",
+        "    - RABBITMQ_HOST=172.28.1.2",
         "    - OUTPUT_QUEUE=input_queue",
         "    - PYTHONUNBUFFERED=1",
         "    - SERVER_HOST=gateway",
@@ -208,7 +211,7 @@ def generate_article_splitters(count):
     - TOKENIZER_OUTPUT_QUEUE_NAME=tokenizer_queue
     - CONTROL_EXCHANGE_NAME=article_splitter_control
     - CONTROL_ROUTING_KEY=
-    - RABBITMQ_HOST=rabbitmq
+    - RABBITMQ_HOST=172.28.1.2
     - PREVIOUS_STAGE_REPLICAS=1
     - PYTHONUNBUFFERED=1""")
     return "\n\n".join(blocks)
@@ -247,7 +250,7 @@ def generate_year_filters(count, prev_replicas, language_filter_replicas, langua
     - Q2_OUTPUT_QUEUE_NAME=article_sections_queue
     - CONTROL_EXCHANGE_NAME=year_filter_control
     - CONTROL_ROUTING_KEY=
-    - RABBITMQ_HOST=rabbitmq
+    - RABBITMQ_HOST=172.28.1.2
     - PREVIOUS_STAGE_REPLICAS={prev_replicas}
     - PYTHONUNBUFFERED=1""")
     return "\n\n".join(blocks)
@@ -272,7 +275,7 @@ def generate_language_filters(count, prev_replicas):
     - Q1_OUTPUT_QUEUE_NAME=results_queue
     - CONTROL_EXCHANGE_NAME=language_filter_control
     - CONTROL_ROUTING_KEY=
-    - RABBITMQ_HOST=rabbitmq
+    - RABBITMQ_HOST=172.28.1.2
     - PREVIOUS_STAGE_REPLICAS={prev_replicas}
     - PYTHONUNBUFFERED=1""")
     return "\n\n".join(blocks)
@@ -302,7 +305,7 @@ def generate_biography_filters(count, prev_replicas, image_downloader_replicas, 
     - Q2_NEXT_STAGE_REPLICAS={image_downloader_replicas}
     - CONTROL_EXCHANGE_NAME=biography_filter_control
     - CONTROL_ROUTING_KEY=
-    - RABBITMQ_HOST=rabbitmq
+    - RABBITMQ_HOST=172.28.1.2
     - PREVIOUS_STAGE_REPLICAS={prev_replicas}
     - PYTHONUNBUFFERED=1""")
     return "\n\n".join(blocks)
@@ -327,7 +330,7 @@ def generate_image_downloaders(count, prev_replicas):
     - Q2_OUTPUT_QUEUE_NAME=results_queue
     - CONTROL_EXCHANGE_NAME=image_downloader_control
     - CONTROL_ROUTING_KEY=
-    - RABBITMQ_HOST=rabbitmq
+    - RABBITMQ_HOST=172.28.1.2
     - PREVIOUS_STAGE_REPLICAS={prev_replicas}
     - PYTHONUNBUFFERED=1""")
     return "\n\n".join(blocks)
@@ -357,7 +360,7 @@ def generate_tokenizers(count, prev_replicas):
     - Q5_AVERAGE_FILTER_OUTPUT_QUEUE_NAME=recent_queue
     - CONTROL_EXCHANGE_NAME=tokenizer_control
     - CONTROL_ROUTING_KEY=
-    - RABBITMQ_HOST=rabbitmq
+    - RABBITMQ_HOST=172.28.1.2
     - PREVIOUS_STAGE_REPLICAS={prev_replicas}
     - PYTHONUNBUFFERED=1""")
     return "\n\n".join(blocks)
@@ -381,7 +384,7 @@ def generate_unique_words_filters(count, prev_replicas):
     - Q3_4_OUTPUT_QUEUE_NAME=unique_words_queue
     - CONTROL_EXCHANGE_NAME=unique_words_filter_control
     - CONTROL_ROUTING_KEY=
-    - RABBITMQ_HOST=rabbitmq
+    - RABBITMQ_HOST=172.28.1.2
     - PREVIOUS_STAGE_REPLICAS={prev_replicas}
     - PYTHONUNBUFFERED=1""")
     return "\n\n".join(blocks)
@@ -406,7 +409,7 @@ def generate_hashers(count, prev_replicas, next_replicas):
     - OUTPUT_ROUTING_KEY_PREFIX=affinity_words
     - CONTROL_EXCHANGE_NAME=hasher_control
     - CONTROL_ROUTING_KEY=
-    - RABBITMQ_HOST=rabbitmq
+    - RABBITMQ_HOST=172.28.1.2
     - PREVIOUS_STAGE_REPLICAS={prev_replicas}
     - NEXT_STAGE_REPLICAS={next_replicas}
     - STATE_DIR=/data/state/worker_{i}
@@ -438,7 +441,7 @@ def generate_word_counters(count, prev_replicas, next_replicas):
     - TOP_EXCHANGE_RK_PREFIX=client_affinity
     - CONTROL_EXCHANGE_NAME=word_counter_control
     - CONTROL_ROUTING_KEY=
-    - RABBITMQ_HOST=rabbitmq
+    - RABBITMQ_HOST=172.28.1.2
     - PREVIOUS_STAGE_REPLICAS={prev_replicas}
     - NEXT_STAGE_REPLICAS={next_replicas}
     - STATE_DIR=/data/state/worker_{i}
@@ -468,7 +471,7 @@ def generate_join_top_20(count, prev_replicas):
     - RESULTS_QUEUE_NAME=results_queue
     - CONTROL_EXCHANGE_NAME=join_top_20_control
     - CONTROL_ROUTING_KEY=
-    - RABBITMQ_HOST=rabbitmq
+    - RABBITMQ_HOST=172.28.1.2
     - PREVIOUS_STAGE_REPLICAS={prev_replicas}
     - PYTHONUNBUFFERED=1
     volumes:
@@ -498,7 +501,7 @@ def generate_sum_hashers(count, tokenizer_replicas, sum_replicas):
     - OUTPUT_ROUTING_KEY_PREFIX=affinity_articles
     - CONTROL_EXCHANGE_NAME=sum_hasher_control
     - CONTROL_ROUTING_KEY=
-    - RABBITMQ_HOST=rabbitmq
+    - RABBITMQ_HOST=172.28.1.2
     - PREVIOUS_STAGE_REPLICAS={tokenizer_replicas}
     - NEXT_STAGE_REPLICAS={sum_replicas}
     - BATCH_SIZE=100
@@ -526,7 +529,7 @@ def generate_sums(count, prev_replicas, sum_join_amount):
     depends_on:
 {deps_block}
     environment:
-    - RABBITMQ_HOST=rabbitmq
+    - RABBITMQ_HOST=172.28.1.2
     - REPLICA_ID={i}
     - PREVIOUS_STAGE_REPLICAS={prev_replicas}
     - INPUT_EXCHANGE_NAME=affinity_articles_exchange
@@ -558,7 +561,7 @@ def generate_sum_joins(count, prev_replicas, avg_filter_amount):
     depends_on:
 {deps_block}
     environment:
-    - RABBITMQ_HOST=rabbitmq
+    - RABBITMQ_HOST=172.28.1.2
     - REPLICA_ID={i}
     - PREVIOUS_STAGE_REPLICAS={prev_replicas}
     - SUM_JOIN_EXCHANGE=sum_join
@@ -584,7 +587,7 @@ def generate_average_filters(count, tokenizer_replicas, sum_join_amount):
       rabbitmq:
         condition: service_healthy
     environment:
-    - RABBITMQ_HOST=rabbitmq
+    - RABBITMQ_HOST=172.28.1.2
     - BATCH_SIZE=10
     - REPLICA_ID={i}
     - CONTROL_EXCHANGE_NAME=average_filter_control
@@ -631,7 +634,7 @@ def generate_watchdogs(
     volumes:
     - /var/run/docker.sock:/var/run/docker.sock
     environment:
-    - RABBITMQ_HOST=rabbitmq
+    - RABBITMQ_HOST=172.28.1.2
     - REPLICA_ID={i}
     - TOTAL_WATCHDOGS={count}
     - HEARTBEAT_INTERVAL={heartbeat_interval}

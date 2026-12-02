@@ -1,7 +1,10 @@
+import logging
 import os
 import pika
 import random
+import socket
 import string
+import time
 from .middleware import (
     MessageMiddlewareQueue,
     MessageMiddlewareExchange,
@@ -11,6 +14,8 @@ from .middleware import (
 )
 
 HEARTBEAT_TIMEOUT = int(os.environ.get("RABBITMQ_HEARTBEAT", 300))  # 5 minutos por defecto
+CONNECT_MAX_ATTEMPTS = int(os.environ.get("RABBITMQ_CONNECT_RETRIES", 10))
+CONNECT_RETRY_DELAY = float(os.environ.get("RABBITMQ_CONNECT_RETRY_DELAY", 0.5))
 
 
 class MessageMiddlewareRabbitMQ:
@@ -24,12 +29,28 @@ class MessageMiddlewareRabbitMQ:
     Abstract class that implements the common functionality of the MessageMiddlewareQueue and MessageMiddlewareExchange classes for RabbitMQ
     """
     def __init__(self, host):
-        # Establish a blocking connection to RabbitMQ server
-        self.connection = pika.BlockingConnection(pika.ConnectionParameters(host=host, heartbeat=HEARTBEAT_TIMEOUT))
-
-        self.channel = self.connection.channel()
-
-        self.consuming = False
+        params = pika.ConnectionParameters(host=host, heartbeat=HEARTBEAT_TIMEOUT)
+        for attempt in range(1, max(1, CONNECT_MAX_ATTEMPTS) + 1):
+            try:
+                self.connection = pika.BlockingConnection(params)
+                self.channel = self.connection.channel()
+                self.consuming = False
+                return
+            except (socket.gaierror, OSError, *self.PIKA_DISCONNECTION_ERRORS) as error:
+                if getattr(self, "connection", None) is not None:
+                    try:
+                        if self.connection.is_open:
+                            self.connection.close()
+                    except Exception:
+                        pass
+                    self.connection = None
+                if attempt >= CONNECT_MAX_ATTEMPTS:
+                    raise
+                delay = min(CONNECT_RETRY_DELAY * attempt, 2.0)
+                logging.warning(
+                    f"RabbitMQ connection attempt {attempt}/{CONNECT_MAX_ATTEMPTS} to '{host}' failed ({error}); retrying in {delay:.1f}s..."
+                )
+                time.sleep(delay)
 
     def send(self, message):
         raise NotImplementedError("send method must be implemented in subclasses")

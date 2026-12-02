@@ -137,13 +137,6 @@ class BaseHeartbeatSender:
         self._sock = None
 
 
-class ManualHeartbeatSender(BaseHeartbeatSender):
-    """
-    Emisor de heartbeats bajo demanda por TCP para loops que no corren sobre el event loop de Pika
-    (por ejemplo, un servidor bloqueado en socket.accept() con timeout).
-    """
-
-
 class HeartbeatSender(BaseHeartbeatSender):
     """
     Componente reutilizable para emitir heartbeats periódicos por TCP desde un hilo daemon dedicado.

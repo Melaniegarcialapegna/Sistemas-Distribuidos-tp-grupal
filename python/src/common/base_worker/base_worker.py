@@ -298,6 +298,9 @@ class BaseWorker(ABC):
     def _create_output_exchange(self, exchange_name, routing_keys):
         if exchange_name not in self.output_exchanges:
             self.output_handler.declare_exchange(exchange_name)
+            if hasattr(self.output_handler, "bind_queue"):
+                for i, rk in enumerate(routing_keys):
+                    self.output_handler.bind_queue(exchange_name, f"{exchange_name}_{i}", rk)
             self.output_exchanges[exchange_name] = routing_keys
 
     def _create_seq_output_exchange(self, exchange_name, routing_key_prefix, next_stage_replicas):
@@ -367,61 +370,4 @@ class BaseWorker(ABC):
 
     @abstractmethod
     def process_data(self, client_id, payload):
-        pass
-
-
-
-class YearFilter(BaseWorker):
-    @abstractmethod
-    def __init__(self, batch_size, host):
-        pass
-
-class LanguageFilter(BaseWorker):
-    @abstractmethod
-    def __init__(self, batch_size, host):
-        pass
-
-class AverageFilter(BaseWorker):
-    @abstractmethod
-    def __init__(self, batch_size, host):
-        pass
-
-class BiographyFilter(BaseWorker):
-    @abstractmethod
-    def __init__(self, batch_size, host):
-        pass
-
-class UniqueWordsFilter(BaseWorker):
-    @abstractmethod
-    def __init__(self, batch_size, host):
-        pass
-
-class Tokenizer(BaseWorker):
-    @abstractmethod
-    def __init__(self, batch_size, host):
-        pass
-
-class WordCounter(BaseWorker):
-    @abstractmethod
-    def __init__(self, batch_size, host):
-        pass
-
-class Hasher(BaseWorker):
-    @abstractmethod
-    def __init__(self, batch_size, host):
-        pass
-
-class Sum(BaseWorker):
-    @abstractmethod
-    def __init__(self, batch_size, host):
-        pass
-
-class SumJoin(BaseWorker):
-    @abstractmethod
-    def __init__(self, batch_size, host):
-        pass
-
-class Top20Filter(BaseWorker):
-    @abstractmethod
-    def __init__(self, batch_size, host):
         pass

@@ -1,5 +1,7 @@
 import logging
 import os
+import socket
+import time
 from typing import Callable, Dict, List, Optional, Set
 import pika
 import pika.exceptions
@@ -14,6 +16,8 @@ from .middleware_handler import (
 logger = logging.getLogger(__name__)
 
 HEARTBEAT_TIMEOUT = int(os.environ.get("RABBITMQ_HEARTBEAT", 300))  # 5 minutos por defecto
+CONNECT_MAX_ATTEMPTS = int(os.environ.get("RABBITMQ_CONNECT_RETRIES", 10))
+CONNECT_RETRY_DELAY = float(os.environ.get("RABBITMQ_CONNECT_RETRY_DELAY", 0.5))
 
 
 class RabbitMQHandler(MiddlewareHandler):
@@ -56,22 +60,39 @@ class RabbitMQHandler(MiddlewareHandler):
         self._connect()
 
     def _connect(self) -> None:
-        try:
-            params = self.connection_params or pika.ConnectionParameters(host=self.host, heartbeat=HEARTBEAT_TIMEOUT)
-            self.connection = pika.BlockingConnection(params)
-            self.channel = self.connection.channel()
-            for q in list(self.declared_queues):
-                self.channel.queue_declare(queue=q, durable=True)
-            for ex in list(self.declared_exchanges):
-                self.channel.exchange_declare(exchange=ex, exchange_type="direct", durable=True)
-        except self.PIKA_DISCONNECTION_ERRORS as error:
-            logger.error(f"Error connecting to RabbitMQ broker at '{self.host}': {error}")
-            self.close()
-            raise MiddlewareDisconnectedError(str(error)) from error
-        except Exception as error:
-            logger.error(f"Error initializing RabbitMQ handler: {error}")
-            self.close()
-            raise MiddlewareMessageError(str(error)) from error
+        params = self.connection_params or pika.ConnectionParameters(host=self.host, heartbeat=HEARTBEAT_TIMEOUT)
+        last_error = None
+        for attempt in range(1, max(1, CONNECT_MAX_ATTEMPTS) + 1):
+            try:
+                self.connection = pika.BlockingConnection(params)
+                self.channel = self.connection.channel()
+                for q in list(self.declared_queues):
+                    self.channel.queue_declare(queue=q, durable=True)
+                for ex in list(self.declared_exchanges):
+                    self.channel.exchange_declare(exchange=ex, exchange_type="direct", durable=True)
+                return
+            except self.PIKA_DISCONNECTION_ERRORS as error:
+                last_error = error
+                self.close()
+                if attempt >= CONNECT_MAX_ATTEMPTS:
+                    logger.error(f"Error connecting to RabbitMQ broker at '{self.host}': {error}")
+                    raise MiddlewareDisconnectedError(str(error)) from error
+            except (socket.gaierror, OSError) as error:
+                last_error = error
+                self.close()
+                if attempt >= CONNECT_MAX_ATTEMPTS:
+                    logger.error(f"Error initializing RabbitMQ handler: {error}")
+                    raise MiddlewareMessageError(str(error)) from error
+            except Exception as error:
+                logger.error(f"Error initializing RabbitMQ handler: {error}")
+                self.close()
+                raise MiddlewareMessageError(str(error)) from error
+
+            delay = min(CONNECT_RETRY_DELAY * attempt, 2.0)
+            logger.warning(
+                f"RabbitMQ connection attempt {attempt}/{CONNECT_MAX_ATTEMPTS} to '{self.host}' failed ({last_error}); retrying in {delay:.1f}s..."
+            )
+            time.sleep(delay)
 
     def _ensure_connected(self) -> None:
         """Verifica que la conexión y el canal sigan abiertos; reconecta si fueron cerrados por timeout."""
@@ -180,6 +201,29 @@ class RabbitMQHandler(MiddlewareHandler):
                 durable=durable,
             )
             self.declared_exchanges.add(exchange_name)
+        except self.PIKA_DISCONNECTION_ERRORS as error:
+            raise MiddlewareDisconnectedError(str(error)) from error
+        except pika.exceptions.AMQPError as error:
+            raise MiddlewareMessageError(str(error)) from error
+
+    def bind_queue(
+        self,
+        exchange_name: str,
+        queue_name: str,
+        routing_key: str,
+        exchange_type: str = "direct",
+        durable: bool = True,
+    ) -> None:
+        """Declara una cola durable y la bindea a un exchange con una routing key."""
+        self.declare_exchange(exchange_name, exchange_type=exchange_type, durable=durable)
+        try:
+            self.channel.queue_declare(queue=queue_name, durable=durable)
+            self.channel.queue_bind(
+                exchange=exchange_name,
+                queue=queue_name,
+                routing_key=routing_key,
+            )
+            self.declared_queues.add(queue_name)
         except self.PIKA_DISCONNECTION_ERRORS as error:
             raise MiddlewareDisconnectedError(str(error)) from error
         except pika.exceptions.AMQPError as error:

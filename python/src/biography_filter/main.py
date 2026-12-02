@@ -2,7 +2,6 @@ import json
 import os
 import logging
 from common.base_worker import BaseWorker
-from common.eof_coordinator.queue_eof_coordinator import QueueEofCoordinator
 from common.utils import get_env, get_worker_info
 from common.eof_coordinator.queue_seq_eof_coordinator import QueueSeqEofCoordinator
 

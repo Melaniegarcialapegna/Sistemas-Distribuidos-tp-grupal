@@ -5,8 +5,6 @@ import time
 from common.base_worker.base_worker import BaseWorker
 from common.persistence import StateManager
 
-_EOF_BATCH_ID = "eof"
-
 
 class StatefulWorker(BaseWorker):
     def __init__(self, batch_size, host, state_dir, snapshot_every) -> None:

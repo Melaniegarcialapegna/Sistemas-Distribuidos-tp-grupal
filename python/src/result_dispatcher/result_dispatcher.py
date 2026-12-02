@@ -4,7 +4,7 @@ from pathlib import Path
 from common.message_protocol import external
 from common.message_protocol.internal import TLVDeserializer
 from common.message_protocol.msgtype import BatchMessageType, EOFMessageType
-from common.persistence import StateManager
+from common.persistence import FinishedClientsTracker, StateManager
 
 
 class ResultDispatcher:
@@ -30,12 +30,12 @@ class ResultDispatcher:
         self._seen_q5_urls = {}  # {client_id: set(url)}
         self._eofs = {}        # {client_id: {query_id: {replica_id}}}
         self._done = {}        # {client_id: {query_id}}
-        self._finished = set() # clientes que ya recibieron todo
+        self._finished_clients = FinishedClientsTracker() # clientes que ya recibieron todo o desconectaron
         self._wal = StateManager(Path(state_dir) / "results", snapshot_every) if state_dir else None
 
     def handle(self, data):
         message = TLVDeserializer.deserialize_message(data)
-        if message.from_client_id in self._finished:
+        if self._finished_clients.is_finished(message.from_client_id):
             return  # duplicado tardio de un cliente que ya termino
         message.visit(self)
 
@@ -119,7 +119,7 @@ class ResultDispatcher:
             logging.info(f"Client {client_id}: todas las queries terminadas")
 
     def _finish(self, client_id):
-        self._finished.add(client_id)
+        self._finished_clients.mark_finished(client_id)
         self._eofs.pop(client_id, None)
         self._done.pop(client_id, None)
         self._seen_q5_urls.pop(client_id, None)
@@ -134,7 +134,10 @@ class ResultDispatcher:
             return
         snapshot, deltas = self._wal.start()
         if snapshot is not None:
-            self._finished = set(snapshot.get("finished", []))
+            self._finished_clients.restore(
+                snapshot.get("min_active_client"),
+                snapshot.get("finished", []),
+            )
             self._eofs = {}
             for client_id, query_id, replicas in snapshot.get("eofs", []):
                 self._eofs.setdefault(client_id, {})[query_id] = set(replicas)
@@ -155,13 +158,13 @@ class ResultDispatcher:
     def _apply(self, delta):
         op, client_id = delta["op"], delta["client_id"]
         if op == "finished":
-            self._finished.add(client_id)
+            self._finished_clients.mark_finished(client_id)
             self._eofs.pop(client_id, None)
             self._done.pop(client_id, None)
             self._seen_q5_urls.pop(client_id, None)
             for query_id in self.dedup_queries:
                 self._seen.pop((client_id, query_id), None)
-        elif client_id not in self._finished:
+        elif not self._finished_clients.is_finished(client_id):
             if op == "seen":
                 self._seen.setdefault((client_id, delta["query_id"]), set()).add(delta["batch_id"])
             elif op == "eof":
@@ -173,7 +176,7 @@ class ResultDispatcher:
 
     def _serialize(self):
         return {
-            "finished": list(self._finished),
+            **self._finished_clients.to_dict(),
             "eofs": [[c, q, sorted(r)] for c, by_q in self._eofs.items() for q, r in by_q.items()],
             "done": [[c, sorted(qs)] for c, qs in self._done.items()],
             "seen": [[c, q, sorted(ids)] for (c, q), ids in self._seen.items()],

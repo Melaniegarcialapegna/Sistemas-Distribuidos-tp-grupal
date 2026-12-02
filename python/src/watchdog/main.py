@@ -393,29 +393,22 @@ class Watchdog:
         last_seen = self.received_heartbeats.get(service, 0)
         timed_out = (now - last_seen) > self.heartbeat_timeout
 
-        if not self.docker_client:
-            if timed_out:
-                self._revive_service(service)
-            return
-
         try:
-            container = self.docker_client.containers.get(service)
-            status = getattr(container, "status", None)
-            if status != "running":
-                logger.info(
-                    f"[{self.replica_id}] Higher node '{service}' status is '{status}'. Starting..."
-                )
-                self._spawn_revive(service, lambda: container.start(), action_name="start")
-                self.received_heartbeats[service] = now + self.revive_grace_period
-            elif timed_out:
+            if timed_out:
                 logger.warning(
-                    f"[{self.replica_id}] Higher node '{service}' is running but timed out. Restarting..."
+                    f"[{self.replica_id}] Watchdog '{service}' heartbeat timed out. "
+                    "Attempting to revive..."
                 )
-                self._spawn_revive(service, lambda: container.restart(), action_name="restart")
-                self.received_heartbeats[service] = now + self.revive_grace_period
+                if self.docker_client is not None:
+                    container = self.docker_client.containers.get(service)
+                    container.restart()
+                else:
+                    logger.warning(
+                        f"[{self.replica_id}] Docker client unavailable. Cannot revive '{service}'."
+                    )
             else:
                 logger.info(
-                    f"[{self.replica_id}] Higher node '{service}' is already running and healthy/booting. Skipping restart."
+                    f"[{self.replica_id}] Watchdog '{service}' is alive (last heartbeat {now - last_seen:.2f}s ago)."
                 )
         except Exception as e:
             logger.error(f"[{self.replica_id}] Failed checking/reviving '{service}': {e}")
@@ -548,26 +541,19 @@ class Watchdog:
             if elapsed > self.heartbeat_timeout:
                 # Caso A: ¿Se cayó el Líder de los Watchdogs?
                 if service == f"watchdog_{self.leader_id}":
-                    logger.warning(
-                        f"[{self.replica_id}] TIMEOUT: Current leader 'watchdog_{self.leader_id}' "
-                        f"silent for {elapsed:.2f}s > {self.heartbeat_timeout}s. Triggering election!"
-                    )
-                    # Otorgamos gracia para no disparar elecciones en cada tick
-                    with self._hb_lock:
-                        self.received_heartbeats[service] = now + self.revive_grace_period
-                    self.start_election()
+                    # Si el líder no responde, iniciamos elección (si no estamos en proceso de elección)
+                    if not self.is_electing and now >= self._next_election_time:
+                        logger.warning(
+                            f"[{self.replica_id}] TIMEOUT: Current leader 'watchdog_{self.leader_id}' "
+                            f"silent for {elapsed:.2f}s > {self.heartbeat_timeout}s. Triggering election!"
+                        )
+                        # Reprogramamos el próximo chequeo de timeout para no disparar elecciones constantemente
+                        self._next_election_time = now + self.election_timeout
+                        self.start_election()
 
                 # Caso B: Se cayó un worker o un watchdog no-líder
                 elif self.is_leader:
-                    logger.warning(
-                        f"[{self.replica_id}] TIMEOUT: Service '{service}' "
-                        f"silent for {elapsed:.2f}s > {self.heartbeat_timeout}s. "
-                        f"Reviving container as LEADER..."
-                    )
                     self._revive_service(service)
-                    # Tambien otorgamos gracia para no disparar revivals constantemente
-                    with self._hb_lock:
-                        self.received_heartbeats[service] = now + self.revive_grace_period
                 else:
                     logger.debug(
                         f"[{self.replica_id}] TIMEOUT: Service '{service}' "
@@ -603,8 +589,11 @@ class Watchdog:
                         f"[{self.replica_id}] Failed to {action_name} container '{service}' after {elapsed:.2f}s: {e}"
                     )
                 finally:
+                    with self._hb_lock:
+                        self.received_heartbeats[service] = time.now() + self.revive_grace_period
                     with self._reviving_lock:
                         self._reviving_threads.pop(service, None)
+                    # Tambien otorgamos gracia para no disparar revivals constantemente
 
             t = threading.Thread(target=_do_revive, name=f"{action_name}-{service}", daemon=True)
             self._reviving_threads[service] = t

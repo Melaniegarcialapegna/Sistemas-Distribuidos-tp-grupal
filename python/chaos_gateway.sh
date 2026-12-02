@@ -57,4 +57,3 @@ if ! wait_for_running gateway "$TIMEOUT"; then
 fi
 
 echo "RECUPERADO: gateway volvió a estar activo."
-echo "Verificá que los clientes reconecten y que los resultados sigan completos."

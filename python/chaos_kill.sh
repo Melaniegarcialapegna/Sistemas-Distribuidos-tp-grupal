@@ -71,7 +71,7 @@ if [[ "$ACTION" != "kill" && "$ACTION" != "stop" ]]; then
     echo "Error: la acción debe ser 'kill' o 'stop'." >&2
     exit 2
 fi
-WORKER_PATTERN='^(gateway|result_dispatcher_[0-9]+|article_splitter_[0-9]+|year_filter_[0-9]+|language_filter_[0-9]+|biography_filter_[0-9]+|image_downloader_[0-9]+|tokenizer_[0-9]+|unique_words_filter_[0-9]+|hasher_[0-9]+|word_counter_[0-9]+|join_top_20_[0-9]+|sum_hasher_[0-9]+|sum_[0-9]+|sum_join_[0-9]+|average_filter_[0-9]+'
+WORKER_PATTERN='^(gateway|result_dispatcher_[0-9]+|article_splitter_[0-9]+|year_filter_[0-9]+|language_filter_[0-9]+|biography_filter_[0-9]+|image_downloader_[0-9]+|tokenizer_[0-9]+|unique_words_filter_[0-9]+|hasher_[0-9]+|word_counter_[0-9]+|join_top_20_[0-9]+|sum_hasher_[0-9]+|sum_[0-9]+|sum_join_[0-9]+|average_filter_[0-9]+)'
 INCLUDE_WATCHDOGS="${INCLUDE_WATCHDOGS:-false}"
 if [[ "$INCLUDE_WATCHDOGS" == "true" ]]; then
     WORKER_PATTERN+="|watchdog_[0-9]+"
@@ -115,7 +115,7 @@ while true; do
         target="$TARGET_SERVICE"
     else
         if (( ${#candidates[@]} == 0 )); then
-            echo "[$(date '+%H:%M:%S')] Ciclo $cycle: no hay servicios de aplicación activos."
+            echo "[$(date '+%H:%M:%S')] Ciclo $cycle: no hay servicios de aplicación activos; levantá el Compose primero."
             sleep "$INTERVAL"
             continue
         fi

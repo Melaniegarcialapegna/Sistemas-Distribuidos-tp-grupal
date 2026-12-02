@@ -1,6 +1,6 @@
 import logging
 from pathlib import Path
-from common.persistence import StateManager
+from common.persistence import FinishedClientsTracker, StateManager
 from .eof_coordinator_base import EofCoordinator
 
 CONTROL_EOF = "EOF"              # ["EOF", N]
@@ -32,7 +32,7 @@ class QueueSeqEofCoordinator(EofCoordinator):
     def __init__(self, replica_id, previous_stage_replicas, on_barrier, publish_control, state_dir=None, snapshot_every=500):
         super().__init__(replica_id, previous_stage_replicas, on_barrier)
         self._publish_control = publish_control
-        self._finished = set()
+        self._finished_clients = FinishedClientsTracker()
         self._wal = None
         if state_dir:
             self._wal = StateManager(Path(state_dir) / "eof_coordinator", snapshot_every)
@@ -61,9 +61,9 @@ class QueueSeqEofCoordinator(EofCoordinator):
         op, client_id = delta["op"], delta["client_id"]
         if op == _OP_BARRIER:
             self._clients.pop(client_id, None)
-            self._finished.add(client_id)
+            self._finished_clients.mark_finished(client_id)
             return
-        if client_id in self._finished:
+        if self._finished_clients.is_finished(client_id):
             return
         state = self._get_client_state(client_id)
         if op == _OP_SEEN:
@@ -72,9 +72,9 @@ class QueueSeqEofCoordinator(EofCoordinator):
             state.total = delta["total"]
 
     def _serialize(self):
-        # Los clientes terminados solo guardan el flag: no hace falta recordar sus seq.
+        # Los clientes terminados solo guardan el watermark y los IDs fuera de orden.
         return {
-            "finished": list(self._finished),
+            **self._finished_clients.to_dict(),
             "clients": [
                 {"client_id": c, "seen": sorted(s.seen), "total": s.total}
                 for c, s in self._clients.items()
@@ -82,7 +82,10 @@ class QueueSeqEofCoordinator(EofCoordinator):
         }
 
     def _restore(self, snapshot):
-        self._finished = set(snapshot.get("finished", []))
+        self._finished_clients.restore(
+            snapshot.get("min_active_client"),
+            snapshot.get("finished", []),
+        )
         for entry in snapshot.get("clients", []):
             state = self._get_client_state(entry["client_id"])
             state.seen = set(entry["seen"])
@@ -104,18 +107,18 @@ class QueueSeqEofCoordinator(EofCoordinator):
 
     def on_disconnect(self, client_id):
         self._clients.pop(client_id, None)
-        if client_id not in self._finished:
-            self._finished.add(client_id)
+        if not self._finished_clients.is_finished(client_id):
+            self._finished_clients.mark_finished(client_id)
             self._persist(client_id, "barrier", {"op": _OP_BARRIER, "client_id": client_id})
 
     def already_processed(self, client_id, seq):
-        if client_id in self._finished:
+        if self._finished_clients.is_finished(client_id):
             return True
         state = self._clients.get(client_id)
         return (state is not None) and (seq in state.seen)
 
     def on_batch_processed(self, client_id, seq):
-        if client_id in self._finished:
+        if self._finished_clients.is_finished(client_id):
             return
         state = self._get_client_state(client_id)
         state.seen.add(seq)
@@ -124,7 +127,7 @@ class QueueSeqEofCoordinator(EofCoordinator):
         self._check_barrier(client_id, state)
 
     def on_control(self, control_message, client_id):
-        if client_id in self._finished:
+        if self._finished_clients.is_finished(client_id):
             return
         state = self._get_client_state(client_id)
         if control_message[0] == CONTROL_EOF:
@@ -150,6 +153,6 @@ class QueueSeqEofCoordinator(EofCoordinator):
         # al reiniciar se vuelve a disparar (EOF duplicado, nunca EOF perdido)
         self._on_barrier(client_id, total)
         self._clients.pop(client_id, None)
-        self._finished.add(client_id)
+        self._finished_clients.mark_finished(client_id)
         self._persist(client_id, "barrier", {"op": _OP_BARRIER, "client_id": client_id})
         logging.info(f"Client {client_id}: barrera alcanzada con {total} batches")

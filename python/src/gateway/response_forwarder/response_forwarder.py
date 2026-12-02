@@ -3,7 +3,7 @@ import logging
 from pathlib import Path
 
 from common.message_protocol.internal import TLVDeserializer
-from common.persistence import StateManager
+from common.persistence import FinishedClientsTracker, StateManager
 
 
 class ResponseForwarder:
@@ -21,9 +21,12 @@ class ResponseForwarder:
         self._clients = {}              # {client_id: (socket, lock)}
         self._delivered = {}            # {client_id: {key}}
         self._pending = {}              # {client_id: [(raw, final, key), ...]}
-        self._finished = set()          # clientes a los que ya se les mando todo
+        self._finished_clients = FinishedClientsTracker()  # clientes a los que ya se les mando todo o desconectaron
         self._wal = StateManager(Path(state_dir), snapshot_every) if state_dir else None
         self._recover()
+
+    def is_finished(self, client_id):
+        return self._finished_clients.is_finished(client_id)
 
     def forward(self, body):
         message = TLVDeserializer.deserialize_message(body)
@@ -31,7 +34,7 @@ class ResponseForwarder:
         raw, final, key = message.payload[0], bool(message.payload[1]), message.payload[2]
 
         if (
-            client_id in self._finished
+            self.is_finished(client_id)
             or key in self._delivered.get(client_id, ())
             or self._is_pending(client_id, key)
         ):
@@ -115,7 +118,7 @@ class ResponseForwarder:
         return False
 
     def _finish(self, client_id):
-        self._finished.add(client_id)
+        self._finished_clients.mark_finished(client_id)
         self._delivered.pop(client_id, None)
         self._pending.pop(client_id, None)
         self._persist(client_id, "finished", {"op": "finished", "client_id": client_id})
@@ -140,7 +143,10 @@ class ResponseForwarder:
             return
         snapshot, deltas = self._wal.start()
         if snapshot is not None:
-            self._finished = set(snapshot.get("finished", []))
+            self._finished_clients.restore(
+                snapshot.get("min_active_client"),
+                snapshot.get("finished", []),
+            )
             self._delivered = {c: set(keys) for c, keys in snapshot.get("delivered", [])}
             self._pending = {
                 c: [(base64.b64decode(raw_b64), bool(final), key) for raw_b64, final, key in items]
@@ -150,10 +156,10 @@ class ResponseForwarder:
             client_id = delta["client_id"]
             op = delta["op"]
             if op == "finished":
-                self._finished.add(client_id)
+                self._finished_clients.mark_finished(client_id)
                 self._delivered.pop(client_id, None)
                 self._pending.pop(client_id, None)
-            elif client_id not in self._finished:
+            elif not self.is_finished(client_id):
                 if op == "pending":
                     key = delta["key"]
                     if key not in self._delivered.get(client_id, ()) and not self._is_pending(client_id, key):
@@ -178,7 +184,7 @@ class ResponseForwarder:
 
     def _serialize(self):
         return {
-            "finished": list(self._finished),
+            **self._finished_clients.to_dict(),
             "delivered": [[c, sorted(keys)] for c, keys in self._delivered.items()],
             "pending": [
                 [c, [[base64.b64encode(raw).decode("ascii"), final, key] for raw, final, key in items]]

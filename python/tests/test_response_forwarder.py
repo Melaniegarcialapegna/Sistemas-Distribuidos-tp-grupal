@@ -67,7 +67,7 @@ class TestResponseForwarder(unittest.TestCase):
             forwarder.forward(make_msg(1, b"batch-1", False, "b:1:1"))
             forwarder.forward(make_msg(1, b"done-5", True, "d:5"))
 
-            self.assertNotIn(1, forwarder._finished)
+            self.assertFalse(forwarder.is_finished(1))
             self.assertFalse(finished_clients.get(1, False))
             self.assertEqual(len(forwarder._pending[1]), 2)
 
@@ -80,7 +80,7 @@ class TestResponseForwarder(unittest.TestCase):
                 [b"batch-1", b"done-5"],
             )
             self.assertTrue(finished_clients.get(1, False))
-            self.assertIn(1, forwarder._finished)
+            self.assertTrue(forwarder.is_finished(1))
             self.assertNotIn(1, forwarder._pending)
             self.assertNotIn(1, forwarder._delivered)
             self.assertEqual(client_list, [])
@@ -132,9 +132,35 @@ class TestResponseForwarder(unittest.TestCase):
                 [c.args[0] for c in sock.sendall.call_args_list],
                 [b"batch-1", b"batch-2", b"batch-3"],
             )
-            self.assertIn(1, recovered._finished)
+            self.assertTrue(recovered.is_finished(1))
         finally:
             recovered.close()
+
+    def test_watermark_advances_on_out_of_order_finish_and_disconnect(self):
+        sock2 = MagicMock()
+        sock3 = MagicMock()
+        client_list = [
+            [DummyHandler(2), sock2, make_lock()],
+            [DummyHandler(3), sock3, make_lock()],
+        ]
+        forwarder = ResponseForwarder(client_list, {}, self.tmp_dir.name, snapshot_every=2)
+        try:
+            # Termina primero el cliente 3, luego el 2 (el 1 sigue pendiente por desconexión)
+            forwarder.forward(make_msg(3, b"done-3", True, "d:5"))
+            forwarder.forward(make_msg(2, b"done-2", True, "d:5"))
+            self.assertEqual(forwarder._finished_clients.min_active_client, 1)
+            self.assertEqual(forwarder._finished_clients.finished, {2, 3})
+
+            # Llega el disconnect que pegó la vuelta para el cliente 1: destraba el watermark hasta 4
+            forwarder.forward(make_msg(1, b"", True, "disconnect"))
+            self.assertEqual(forwarder._finished_clients.min_active_client, 4)
+            self.assertEqual(forwarder._finished_clients.finished, set())
+            self.assertTrue(forwarder.is_finished(1))
+            self.assertTrue(forwarder.is_finished(2))
+            self.assertTrue(forwarder.is_finished(3))
+            self.assertFalse(forwarder.is_finished(4))
+        finally:
+            forwarder.close()
 
 
 if __name__ == "__main__":

@@ -56,13 +56,18 @@ class StatefulWorker(BaseWorker):
             self.eof_coordinator.on_data_processed(client_id, len(batch_message.payload))
             return
 
-        for payload in batch_message.payload:
-            self.process_data(client_id, payload)
+        self._current_batch_id = batch_message.batch_id
+        try:
+            for payload in batch_message.payload:
+                self.process_data(client_id, payload)
 
-        delta = self.build_batch_delta(client_id)
-        if delta is not None:
-            self.update_state(client_id, batch_id, delta)
+            self._flush_pending(client_id)
 
+            delta = self.build_batch_delta(client_id)
+            if delta is not None:
+                self.update_state(client_id, batch_id, delta)
+        finally:
+            self._current_batch_id = None
         self.eof_coordinator.on_data_processed(client_id, len(batch_message.payload))
 
     def batch_dedup_key(self, batch_message):

@@ -126,6 +126,9 @@ class SumJoinWorker(StatefulWorker):
             "replicas": sorted(client_delta["replicas"]),
         }
 
+    def batch_dedup_key(self, batch_message):
+        return str(batch_message.payload[0][-1])
+
     def _record_batch_delta(self, client_id, len_abstract, abstracts_inc, replica_id):
         pending = self._pending_deltas.setdefault(
             client_id, {"len_delta": 0, "abstracts_delta": 0, "replicas": set()}

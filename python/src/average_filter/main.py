@@ -178,7 +178,11 @@ class AverageFilterWorker(BaseWorker):
     def _emit_if_above_average(self, client_id, url, lenght):
         average = self.clients_average[client_id]
         if lenght > average:
-            self.emit_by_client(client_id, RESULTS_EXCHANGE, [self.result_query_id, url, lenght])
+            self.emit_by_client(
+                client_id,
+                RESULTS_EXCHANGE,
+                [self.result_query_id, str(self.replica_id), url, lenght],
+            )
 
     def _barrier_reached(self, client_id):
         logging.info(f"Client {client_id}: barrier reached")

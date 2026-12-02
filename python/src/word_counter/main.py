@@ -63,7 +63,11 @@ class WordCounterWorker(StatefulWorker):
         entry, eng_count, fre_count = self._accumulate_word(client_id, word, in_language, article_id)
         if (not entry[1]) and entry[0].intersection_reached():
             entry[1] = True
-            self.emit_by_client(client_id, RESULTS_EXCHANGE, [self.result_query_id, word])
+            self.emit_by_client(
+                client_id,
+                RESULTS_EXCHANGE,
+                [self.result_query_id, str(self.replica_id), word],
+            )
         self._record_batch_delta(client_id, word, eng_count, fre_count, entry[1], article_id)
 
     def cleanup_client(self, client_id):

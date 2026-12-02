@@ -23,7 +23,17 @@ download:
 	docker compose -f docker-compose-download.yaml run --rm -e DOWNLOAD_PERCENTAGE=$(PERCENTAGE) downloader
 .PHONY: download
 
-test:
+clean-data:
+	@mkdir -p state output
+	@if ! find state output -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null; then \
+		docker run --rm \
+			-v "$(PWD)/state:/state" \
+			-v "$(PWD)/output:/output" \
+			alpine sh -c 'find /state /output -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +'; \
+	fi
+.PHONY: clean-data
+
+test: clean-data
 	python3 validation/scenario.py docker-compose.yaml --run --timeout 100000
 .PHONY: test
 

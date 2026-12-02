@@ -49,7 +49,8 @@ class InputStream:
             self.current_batch_id = None
  
     def visit_eof(self, eof_message):
-        self.coordinator.on_eof(eof_message.from_client_id, eof_message.payload[0])
+        replica_id = str(eof_message.payload[1]) if len(eof_message.payload) > 1 else None
+        self.coordinator.on_eof(eof_message.from_client_id, eof_message.payload[0], replica_id)
  
     def visit_control(self, control_message):
         self.coordinator.on_control(

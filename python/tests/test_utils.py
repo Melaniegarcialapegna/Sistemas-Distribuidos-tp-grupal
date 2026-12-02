@@ -146,7 +146,7 @@ class TestUtils(unittest.TestCase):
             self.assertEqual(cfg.service.rabbitmq_host, "localhost")
             self.assertEqual(cfg.service.replica_id, 1)
             self.assertEqual(cfg.heartbeat.targets, [("watchdog_0", 9000), ("watchdog_1", 9000)])
-            self.assertEqual(cfg.heartbeat_udp_port, 9000)
+            self.assertEqual(cfg.heartbeat_tcp_port, 9000)
             self.assertEqual(cfg.watchlist, ["worker_0", "worker_1"])
             self.assertEqual(cfg.total_watchdogs, 3)
 

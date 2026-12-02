@@ -245,3 +245,21 @@ class TestBaseWorker(unittest.TestCase):
         self.assertNotIn(1, self.worker.outgoing_batches)
         self.worker.input_handler.send.assert_not_called()
         self.mock_output_handler.send.assert_not_called()
+
+    def test_start_runs_recover_before_setup_and_consuming(self):
+        events = []
+        mock_input = MagicMock()
+        mock_input.start_consuming.side_effect = lambda: events.append("consume")
+
+        self.worker.eof_coordinator = MagicMock()
+        self.worker.eof_coordinator.recover.side_effect = lambda: events.append("recover")
+        self.worker._start_heartbeat = lambda: events.append("heartbeat")
+
+        def fake_setup():
+            events.append("setup")
+            self.worker.input_handler = mock_input
+
+        self.worker.setup = fake_setup
+        self.worker.start()
+
+        self.assertEqual(events, ["recover", "setup", "heartbeat", "consume"])

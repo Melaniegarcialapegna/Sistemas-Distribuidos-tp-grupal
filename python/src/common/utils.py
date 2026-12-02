@@ -81,7 +81,7 @@ class WatchdogConfig:
     total_watchdogs: int
     election_timeout: float
     watchdog_exchange_name: str
-    heartbeat_udp_port: int = 9000
+    heartbeat_tcp_port: int = 9000
 
 
 def get_service_info(
@@ -196,7 +196,7 @@ def get_watchdog_config() -> WatchdogConfig:
         total_watchdogs=get_env("TOTAL_WATCHDOGS", int),
         election_timeout=get_env("ELECTION_TIMEOUT", float),
         watchdog_exchange_name=get_env("WATCHDOG_EXCHANGE_NAME"),
-        heartbeat_udp_port=get_env("HEARTBEAT_UDP_PORT", int, default=9000),
+        heartbeat_tcp_port=get_env("HEARTBEAT_TCP_PORT", int, default=9000),
     )
 
 def fnv1a_32(data: bytes) -> int:           

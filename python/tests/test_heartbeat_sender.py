@@ -53,9 +53,9 @@ class DummySocket:
         self.sent_event = threading.Event()
         self._lock = threading.Lock()
 
-    def sendto(self, payload, target):
+    def sendall(self, payload):
         with self._lock:
-            self.sent.append((payload, target))
+            self.sent.append(payload)
         self.sent_event.set()
 
     def close(self):
@@ -78,8 +78,7 @@ class TestHeartbeatSender(unittest.TestCase):
             self.assertIsNotNone(sender._thread)
             self.assertTrue(sender._thread.daemon)
             self.assertGreaterEqual(len(sock.sent), 2)
-            for payload, target in sock.sent[:2]:
-                self.assertIn(target, targets)
+            for payload in sock.sent[:2]:
                 msg = TLVDeserializer.deserialize_message(payload)
                 self.assertIsInstance(msg, HeartbeatMessageType)
                 self.assertEqual(msg.service_name, "test_service")
@@ -190,32 +189,37 @@ class TestManualHeartbeatSender(unittest.TestCase):
             self.assertTrue(sender.maybe_send())
             self.assertEqual(len(sock.sent), 2)
 
-        payload, target = sock.sent[0]
-        self.assertEqual(target, ("watchdog_0", 9000))
+        payload = sock.sent[0]
         msg = TLVDeserializer.deserialize_message(payload)
         self.assertIsInstance(msg, HeartbeatMessageType)
         self.assertEqual(msg.service_name, "gateway")
 
-    def test_real_udp_send_and_receive(self):
-        recv_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        recv_sock.bind(("127.0.0.1", 0))
-        recv_sock.settimeout(1.0)
-        port = recv_sock.getsockname()[1]
+    def test_real_tcp_send_and_receive(self):
+        server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server_sock.bind(("127.0.0.1", 0))
+        server_sock.listen(1)
+        server_sock.settimeout(1.0)
+        port = server_sock.getsockname()[1]
 
         sender = ManualHeartbeatSender(
             targets=[("127.0.0.1", port)],
             service_name="gateway",
             interval=1.0,
         )
+        conn = None
         try:
             sender.send()
-            data, _ = recv_sock.recvfrom(4096)
+            conn, _ = server_sock.accept()
+            conn.settimeout(1.0)
+            data = conn.recv(4096)
             msg = TLVDeserializer.deserialize_message(data)
             self.assertIsInstance(msg, HeartbeatMessageType)
             self.assertEqual(msg.service_name, "gateway")
         finally:
             sender.close()
-            recv_sock.close()
+            if conn is not None:
+                conn.close()
+            server_sock.close()
 
     def test_log_intervals_logs_delta(self):
         sock = DummySocket()
@@ -246,8 +250,8 @@ class TestManualHeartbeatSender(unittest.TestCase):
             sender.send()
 
         mock_dns.assert_called_once_with("watchdog_0")
-        self.assertEqual(sock.sent[0][1], ("172.20.0.5", 9000))
-        self.assertEqual(sock.sent[1][1], ("172.20.0.5", 9000))
+        self.assertEqual(sender.targets[0], ("172.20.0.5", 9000))
+        self.assertEqual(len(sock.sent), 2)
 
 
 if __name__ == "__main__":

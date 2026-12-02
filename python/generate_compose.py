@@ -602,7 +602,17 @@ def generate_average_filters(count, tokenizer_replicas, sum_join_amount):
     return "\n\n".join(blocks)
 
 
-def generate_watchdogs(count, watchlist, udp_port=9000, log_heartbeats=False):
+def generate_watchdogs(
+    count,
+    watchlist,
+    udp_port=9000,
+    log_heartbeats=False,
+    heartbeat_interval=1.0,
+    heartbeat_timeout=5.0,
+    initial_grace_period=5.0,
+    revive_grace_period=5.0,
+    election_timeout=2.0,
+):
     if count <= 0:
         return ""
     watchlist_str = ",".join(watchlist)
@@ -624,11 +634,11 @@ def generate_watchdogs(count, watchlist, udp_port=9000, log_heartbeats=False):
     - RABBITMQ_HOST=rabbitmq
     - REPLICA_ID={i}
     - TOTAL_WATCHDOGS={count}
-    - HEARTBEAT_INTERVAL=1.0
-    - HEARTBEAT_TIMEOUT=5.0
-    - INITIAL_GRACE_PERIOD=5.0
-    - REVIVE_GRACE_PERIOD=5.0
-    - ELECTION_TIMEOUT=2.0
+    - HEARTBEAT_INTERVAL={heartbeat_interval}
+    - HEARTBEAT_TIMEOUT={heartbeat_timeout}
+    - INITIAL_GRACE_PERIOD={initial_grace_period}
+    - REVIVE_GRACE_PERIOD={revive_grace_period}
+    - ELECTION_TIMEOUT={election_timeout}
     - HEARTBEAT_TARGETS={targets_str}
     - HEARTBEAT_UDP_PORT={udp_port}{log_env}
     - WATCHDOG_EXCHANGE_NAME=watchdog_exchange
@@ -685,7 +695,21 @@ def inject_result_affinity_env(service_block, dispatcher_count):
     return "\n".join(result)
 
 
-def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count=1, input_files=None, input_file=None, watchdog_count=3, log_heartbeats=False):
+def generate_compose(
+    wanted_queries,
+    replicas,
+    row_batch_size=1000,
+    client_count=1,
+    input_files=None,
+    input_file=None,
+    watchdog_count=3,
+    log_heartbeats=False,
+    heartbeat_interval=1.0,
+    heartbeat_timeout=5.0,
+    initial_grace_period=5.0,
+    revive_grace_period=5.0,
+    election_timeout=2.0,
+):
     inputs = input_files if input_files is not None else (input_file or "/datasets")
     needed_nodes = set()
     for q in wanted_queries:
@@ -758,9 +782,13 @@ def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count
     # Inyectamos monitoreo de heartbeats UDP en gateway y todos los workers (excluimos client y rabbitmq)
     heartbeat_targets = ",".join(f"watchdog_{i}:9000" for i in range(watchdog_count))
     if heartbeat_targets:
-        services[1] = inject_worker_heartbeat_env(services[1], heartbeat_targets, log_heartbeats=log_heartbeats)
+        services[1] = inject_worker_heartbeat_env(
+            services[1], heartbeat_targets, interval=heartbeat_interval, log_heartbeats=log_heartbeats
+        )
         services[3:] = [
-            inject_worker_heartbeat_env(s, heartbeat_targets, log_heartbeats=log_heartbeats)
+            inject_worker_heartbeat_env(
+                s, heartbeat_targets, interval=heartbeat_interval, log_heartbeats=log_heartbeats
+            )
             for s in services[3:]
         ]
 
@@ -769,7 +797,16 @@ def generate_compose(wanted_queries, replicas, row_batch_size=1000, client_count
         for s in services[3:]
     ]
 
-    watchdogs_block = generate_watchdogs(watchdog_count, worker_containers, log_heartbeats=log_heartbeats)
+    watchdogs_block = generate_watchdogs(
+        watchdog_count,
+        worker_containers,
+        log_heartbeats=log_heartbeats,
+        heartbeat_interval=heartbeat_interval,
+        heartbeat_timeout=heartbeat_timeout,
+        initial_grace_period=initial_grace_period,
+        revive_grace_period=revive_grace_period,
+        election_timeout=election_timeout,
+    )
     if watchdogs_block:
         services.append(watchdogs_block)
 
@@ -890,6 +927,36 @@ def main():
         "--log-heartbeats",
         action="store_true",
         help="Habilita HEARTBEAT_LOG_INTERVALS=1 en los nodos para loguear los tiempos entre envíos de heartbeats."
+    )
+    parser.add_argument(
+        "--heartbeat-interval",
+        type=float,
+        default=1.0,
+        help="Intervalo de emisión de heartbeats (y chequeo de timeouts) en segundos (default: 1.0)"
+    )
+    parser.add_argument(
+        "--heartbeat-timeout",
+        type=float,
+        default=5.0,
+        help="Tiempo máximo sin recibir heartbeats antes de detectar una caída en segundos (default: 5.0)"
+    )
+    parser.add_argument(
+        "--election-timeout",
+        type=float,
+        default=2.0,
+        help="Timeout de elección Bully en los watchdogs en segundos (default: 2.0)"
+    )
+    parser.add_argument(
+        "--initial-grace-period",
+        type=float,
+        default=5.0,
+        help="Período de gracia inicial en los watchdogs al arrancar en segundos (default: 5.0)"
+    )
+    parser.add_argument(
+        "--revive-grace-period",
+        type=float,
+        default=5.0,
+        help="Período de gracia tras reiniciar un contenedor en los watchdogs en segundos (default: 5.0)"
     )
 
     args = parser.parse_args()
@@ -1017,6 +1084,11 @@ def main():
         input_files=input_files,
         watchdog_count=watchdog_count,
         log_heartbeats=args.log_heartbeats,
+        heartbeat_interval=args.heartbeat_interval,
+        heartbeat_timeout=args.heartbeat_timeout,
+        initial_grace_period=args.initial_grace_period,
+        revive_grace_period=args.revive_grace_period,
+        election_timeout=args.election_timeout,
     )
 
     # Determinar ruta destino

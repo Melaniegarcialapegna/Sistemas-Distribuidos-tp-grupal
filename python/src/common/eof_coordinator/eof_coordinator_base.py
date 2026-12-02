@@ -27,7 +27,7 @@ class EofCoordinator(ABC):
     # Public API for Workers
 
     @abstractmethod
-    def on_eof(self,client_id, count):
+    def on_eof(self, client_id, count, replica_id=None):
         raise NotImplementedError(ERROR_MUST_IMPLEMENT)
 
     def on_data_processed(self, client_id, amount):
@@ -41,6 +41,12 @@ class EofCoordinator(ABC):
 
     def on_disconnect(self, client_id):
         self._clients.pop(client_id, None)
+
+    def recover(self):
+        pass
+
+    def close(self):
+        pass
 
     def already_processed(self, client_id, seq):
         return False

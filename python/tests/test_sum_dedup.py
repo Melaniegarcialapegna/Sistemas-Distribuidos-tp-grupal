@@ -76,6 +76,7 @@ class TestSumDeduplication(unittest.TestCase):
                 previous_stage_replicas=3,
                 state_dir=state_dir,
             )
+            worker.setup()
 
         input_handler.subscribe_to_exchange.assert_called_once_with(
             "affinity_articles_exchange",

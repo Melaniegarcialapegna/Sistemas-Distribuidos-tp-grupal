@@ -31,15 +31,18 @@ class ResultDispatcherService:
         # Cada instancia escribe en su propio subdirectorio (no se pisan aunque compartan el volumen)
         state_dir = os.path.join(STATE_DIR, f"result_dispatcher_{DISPATCHER_INDEX}") if STATE_DIR else None
         self.dispatcher = ResultDispatcher(EXPECTED_EOFS, self._publish, DEDUP_QUERIES, state_dir, SNAPSHOT_EVERY)
+        self.input_handler = None
+        self._stopping = False
+        self.heartbeat_sender = None
+        signal.signal(signal.SIGTERM, self._on_signal)
+        signal.signal(signal.SIGINT, self._on_signal)
+
+    def setup(self):
         self.input_handler = middleware.RabbitMQHandler(HOST)
         self.input_handler.subscribe_to_exchange(
             RESULTS_EXCHANGE_NAME, [f"{RESULTS_ROUTING_KEY_PREFIX}_{DISPATCHER_INDEX}"], callback=self._on_message,
             queue_name=f"{RESULTS_EXCHANGE_NAME}_{DISPATCHER_INDEX}",
         )
-        self._stopping = False
-        self.heartbeat_sender = None
-        signal.signal(signal.SIGTERM, self._on_signal)
-        signal.signal(signal.SIGINT, self._on_signal)
 
     def _publish(self, client_id, raw, final, key):
         # payload = [bytes ya en el formato del cliente, 1 si es el ultimo QUERY_DONE del cliente (TLV no tiene bool),
@@ -76,9 +79,11 @@ class ResultDispatcherService:
 
     def start(self):
         try:
+            self._start_heartbeat()
             self.dispatcher.recover()
             if not self._stopping:
-                self._start_heartbeat()
+                if self.input_handler is None:
+                    self.setup()
                 logging.info(f"result_dispatcher {DISPATCHER_INDEX} dueño de los clientes con client_replica_index(client_id, D) == {DISPATCHER_INDEX}")
                 self.input_handler.start_consuming()
         except Exception as e:

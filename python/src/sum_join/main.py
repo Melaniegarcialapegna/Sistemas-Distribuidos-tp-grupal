@@ -36,7 +36,14 @@ class SumJoinWorker(StatefulWorker):
             on_barrier=self._on_barrier,
         )
 
-        self._create_exchange_input_handler(sum_join_exchange, [f"{SUM_JOIN_KEY_PREFIX}_{replica_id}"],replica_id)
+        self._sum_join_exchange = sum_join_exchange
+        self._input_routing_keys = [f"{SUM_JOIN_KEY_PREFIX}_{replica_id}"]
+        self.replica_id = replica_id
+
+    def setup(self):
+        self._create_exchange_input_handler(
+            self._sum_join_exchange, self._input_routing_keys, self.replica_id
+        )
 
     def process_data(self, client_id, message):
         partial_len, partial_abstracts, replica_id = message

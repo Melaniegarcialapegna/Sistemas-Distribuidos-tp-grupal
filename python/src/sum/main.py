@@ -32,9 +32,12 @@ class SumWorker(StatefulWorker):
             on_barrier=self._on_barrier
         )
 
-        input_routing_key = f"{input_exchange_prefix}_{replica_id}"
+        self._input_exchange_name = input_exchange_name
+        self._input_routing_keys = [f"{input_exchange_prefix}_{replica_id}"]
+
+    def setup(self):
         self._create_exchange_input_handler(
-            input_exchange_name, [input_routing_key], replica_id
+            self._input_exchange_name, self._input_routing_keys, self.replica_id
         )
 
     def process_data(self, client_id, message):

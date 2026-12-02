@@ -39,12 +39,17 @@ class WordCounterWorker(StatefulWorker):
             previous_stage_replicas=previous_stage_replicas,
             on_barrier=self._on_barrier
         )
-        routing_keys = [f"{input_exchange_prefix}_{replica_id}"]
-        self._create_exchange_input_handler(input_exchange_name, routing_keys,replica_id)
+        self._input_exchange_name = input_exchange_name
+        self._input_routing_keys = [f"{input_exchange_prefix}_{replica_id}"]
         self.result_query_id = Query.Q3
         self.data = {}  # Diccionario para almacenar los datos por cliente_id {client_id: {word: [word_count, sent, set(article_id)]}}
         self._pending_deltas = {} # {client_id: {word: {"eng": int, "fre": int, "sent": bool}}}
         self.replica_id = replica_id
+
+    def setup(self):
+        self._create_exchange_input_handler(
+            self._input_exchange_name, self._input_routing_keys, self.replica_id
+        )
 
     def _accumulate_word(self, client_id, word, in_language, article_id):
         word_item = WordItem.create_in_language_word_count(word, in_language)

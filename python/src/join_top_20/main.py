@@ -32,14 +32,19 @@ class JoinTop20Worker(StatefulWorker):
             previous_stage_replicas=previous_stage_replicas,
             on_barrier=self._on_barrier
         )
-        routing_keys = [f"{input_exchange_prefix}_{replica_id}"]
-        self._create_exchange_input_handler(input_exchange_name, routing_keys,replica_id)
+        self._input_exchange_name = input_exchange_name
+        self._input_routing_keys = [f"{input_exchange_prefix}_{replica_id}"]
         self.top_size = top_size
         self.replica_id = replica_id
         self.result_query_id = Query.Q4
         self.data = {}  # {client_id: [current_top_20]}
         self.seen_replicas = {}  # {client_id: set(replica_id)}
         self._pending_deltas = {}  # {client_id: persisted top and replica IDs}
+
+    def setup(self):
+        self._create_exchange_input_handler(
+            self._input_exchange_name, self._input_routing_keys, self.replica_id
+        )
 
     def process_data(self, client_id, message):
         partial_top, counter_replica_id = message

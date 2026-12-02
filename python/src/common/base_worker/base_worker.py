@@ -59,11 +59,17 @@ class BaseWorker(ABC):
             f"{self.heartbeat_sender.targets} (interval={self.heartbeat_sender.interval}s)"
         )
 
+    def setup(self):
+        """Configura la suscripción de entrada a RabbitMQ antes de consumir mensajes."""
+        pass
+
     def start(self):
         try:
             recover = getattr(getattr(self, "eof_coordinator", None), "recover", None)
             if recover:
                 recover()  # reconstruye seqs vistos/total/barreras desde disco antes de consumir
+            if self.input_handler is None:
+                self.setup()
             if self.input_handler:
                 self._start_heartbeat()
                 logging.info("Starting to consume messages...")

@@ -5,6 +5,7 @@ from .eof_coordinator_base import EofCoordinator
 
 CONTROL_EOF = "EOF"              # ["EOF", N]
 CONTROL_PROCESSED = "PROCESSED"  # ["PROCESSED", replica_id, seq]
+CONTROL_DISCONNECT = "DISCONNECT" # ["DISCONNECT", 0]
 
 # Operaciones que se persisten en el WAL
 _OP_SEEN = "seen"        # {"op": "seen", "client_id": c, "seq": s}
@@ -101,6 +102,12 @@ class QueueSeqEofCoordinator(EofCoordinator):
     def on_eof(self, client_id, total_seq):
         self._publish_control([CONTROL_EOF, total_seq], client_id) 
 
+    def on_disconnect(self, client_id):
+        self._clients.pop(client_id, None)
+        if client_id not in self._finished:
+            self._finished.add(client_id)
+            self._persist(client_id, "barrier", {"op": _OP_BARRIER, "client_id": client_id})
+
     def already_processed(self, client_id, seq):
         if client_id in self._finished:
             return True
@@ -127,7 +134,7 @@ class QueueSeqEofCoordinator(EofCoordinator):
             _, replica_id, seq = control_message
             if replica_id != self.replica_id:  # ignoro mis propios avisos
                 state.seen.add(seq)
-                self._persist(client_id, f"seen:{seq}", {"op": _OP_SEEN, "client_id": client_id, "seq": seq})
+                self._persist(client_id, f"seen:{seq}", {"op": _OP_SEEN, "client_id": client_id, "seq": seq})           
         self._check_barrier(client_id, state)
 
     def _get_client_state(self, client_id):

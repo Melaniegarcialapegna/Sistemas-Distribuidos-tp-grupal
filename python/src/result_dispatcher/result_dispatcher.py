@@ -37,11 +37,23 @@ class ResultDispatcher:
         message = TLVDeserializer.deserialize_message(data)
         if message.from_client_id in self._finished:
             return  # duplicado tardio de un cliente que ya termino
-        if isinstance(message, BatchMessageType):
-            self._on_batch(message)
-        elif isinstance(message, EOFMessageType):
-            replica_id = str(message.payload[1]) if len(message.payload) > 1 else None
-            self._on_eof(message.from_client_id, message.payload[0], replica_id)
+        message.visit(self)
+
+    def visit_batch(self, message):
+        self._on_batch(message)
+
+    def visit_eof(self, message):
+        replica_id = str(message.payload[1]) if len(message.payload) > 1 else None
+        self._on_eof(message.from_client_id, message.payload[0], replica_id)
+
+    def visit_disconnect(self, message):
+        self._on_disconnect(message.from_client_id)
+
+    def _on_disconnect(self, client_id):
+        # Si el cliente se desconecta antes de terminar, se descartan todos los resultados que haya entregado
+        self._finish(client_id)
+        # mandamos cualquier cosa pero con el flag final para que el gateway se olvide del cliente y no espere mas resultados
+        self._publish(client_id, external.encode_query_done(0), True, f"disconnect")  # aviso al gateway que se desconecto
 
     def _on_batch(self, message):
         client_id, batch_id = message.from_client_id, message.batch_id

@@ -1,5 +1,13 @@
 from . import tlv_protocol as tlv
-from .msgtype import ControlMessageType, EOFMessageType, DataMessageType, BatchMessageType, HeartbeatMessageType, BullyMessageType
+from .msgtype import (
+    ControlMessageType,
+    EOFMessageType,
+    DataMessageType,
+    BatchMessageType,
+    HeartbeatMessageType,
+    BullyMessageType,
+    DisconnectMessageType,
+)
 
 MESSAGE_TYPE_REPRESENTATIONS = {
     "EOF": 1,
@@ -8,6 +16,7 @@ MESSAGE_TYPE_REPRESENTATIONS = {
     "CONTROL": 4,
     "HEARTBEAT": 5,
     "BULLY": 6,
+    "DISCONNECT": 7,
 }
 
 class TLVSerializer:
@@ -59,7 +68,10 @@ class TLVSerializer:
         return self._serialize_system_message('HEARTBEAT', heartbeat_message)
 
     def visit_bully(self, bully_message):
-        return self._serialize_system_message('BULLY', bully_message) 
+        return self._serialize_system_message('BULLY', bully_message)
+
+    def visit_disconnect(self, disconnect_message):
+        return self._serialize_client_message('DISCONNECT', disconnect_message)
 
     @staticmethod
     def serialize(payload):
@@ -172,4 +184,5 @@ _DESERIALIZERS = {
     MESSAGE_TYPE_REPRESENTATIONS['CONTROL']: (TLVDeserializer._deserialize_client_message, ControlMessageType),
     MESSAGE_TYPE_REPRESENTATIONS['HEARTBEAT']: (TLVDeserializer._deserialize_system_message, HeartbeatMessageType),
     MESSAGE_TYPE_REPRESENTATIONS['BULLY']: (TLVDeserializer._deserialize_system_message, BullyMessageType),
+    MESSAGE_TYPE_REPRESENTATIONS['DISCONNECT']: (TLVDeserializer._deserialize_client_message, DisconnectMessageType),
 }

@@ -73,6 +73,13 @@ class JoinTop20Worker(StatefulWorker):
             "seen_replicas": sorted(seen_replicas),
         }
 
+    def cleanup_client(self, client_id):
+        self.data.pop(client_id, None)
+        self.seen_replicas.pop(client_id, None)
+        self._pending_deltas.pop(client_id, None)
+        super().cleanup_client(client_id)
+        self.update_state(client_id, "done", {"op": "client_done", "client_id": client_id})
+
     def _on_barrier(self, client_id):
         logging.info(f"Client {client_id}: barrier reached, flushing data")
         top_20 = self.data.pop(client_id, []) # Obtenemos y eliminamos los datos del cliente, nos devuelve un arreglo de WordItem

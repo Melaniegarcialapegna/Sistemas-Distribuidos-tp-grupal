@@ -38,7 +38,7 @@ class TestResponseForwarder(unittest.TestCase):
 
     def test_buffers_when_disconnected_and_flushes_fifo_on_reconnect(self):
         client_list = []
-        forwarder = ResponseForwarder(client_list, self.tmp_dir.name, snapshot_every=10)
+        forwarder = ResponseForwarder(client_list, {}, self.tmp_dir.name, snapshot_every=10)
         try:
             forwarder.forward(make_msg(1, b"batch-1", False, "b:1:1"))
             forwarder.forward(make_msg(1, b"batch-2", False, "b:1:2"))
@@ -61,12 +61,14 @@ class TestResponseForwarder(unittest.TestCase):
 
     def test_final_buffered_with_pending_only_finishes_after_flush(self):
         client_list = []
-        forwarder = ResponseForwarder(client_list, self.tmp_dir.name, snapshot_every=10)
+        finished_clients = {}
+        forwarder = ResponseForwarder(client_list, finished_clients, self.tmp_dir.name, snapshot_every=10)
         try:
             forwarder.forward(make_msg(1, b"batch-1", False, "b:1:1"))
             forwarder.forward(make_msg(1, b"done-5", True, "d:5"))
 
             self.assertNotIn(1, forwarder._finished)
+            self.assertFalse(finished_clients.get(1, False))
             self.assertEqual(len(forwarder._pending[1]), 2)
 
             sock = MagicMock()
@@ -77,6 +79,7 @@ class TestResponseForwarder(unittest.TestCase):
                 [c.args[0] for c in sock.sendall.call_args_list],
                 [b"batch-1", b"done-5"],
             )
+            self.assertTrue(finished_clients.get(1, False))
             self.assertIn(1, forwarder._finished)
             self.assertNotIn(1, forwarder._pending)
             self.assertNotIn(1, forwarder._delivered)
@@ -87,7 +90,7 @@ class TestResponseForwarder(unittest.TestCase):
     def test_reconnect_replaces_cached_socket_and_flushes(self):
         old_sock = MagicMock()
         client_list = [[DummyHandler(1), old_sock, make_lock()]]
-        forwarder = ResponseForwarder(client_list, self.tmp_dir.name, snapshot_every=10)
+        forwarder = ResponseForwarder(client_list, {}, self.tmp_dir.name, snapshot_every=10)
         try:
             forwarder.forward(make_msg(1, b"batch-1", False, "b:1:1"))
             old_sock.sendall.assert_called_once_with(b"batch-1")
@@ -110,7 +113,7 @@ class TestResponseForwarder(unittest.TestCase):
 
     def test_wal_recovers_pending_and_flushes_after_restart(self):
         client_list = []
-        forwarder = ResponseForwarder(client_list, self.tmp_dir.name, snapshot_every=2)
+        forwarder = ResponseForwarder(client_list, {}, self.tmp_dir.name, snapshot_every=2)
         forwarder.forward(make_msg(1, b"batch-1", False, "b:1:1"))
         forwarder.forward(make_msg(1, b"batch-2", False, "b:1:2"))
         forwarder.forward(make_msg(1, b"batch-3", True, "d:5"))  # fuerza snapshot + delta
@@ -119,7 +122,7 @@ class TestResponseForwarder(unittest.TestCase):
         # Reinicio del gateway + reconexión del cliente
         sock = MagicMock()
         new_client_list = [[DummyHandler(1), sock, make_lock()]]
-        recovered = ResponseForwarder(new_client_list, self.tmp_dir.name, snapshot_every=2)
+        recovered = ResponseForwarder(new_client_list, {}, self.tmp_dir.name, snapshot_every=2)
         try:
             # Redelivery de RabbitMQ tras restart no duplica pending
             recovered.forward(make_msg(1, b"batch-2", False, "b:1:2"))

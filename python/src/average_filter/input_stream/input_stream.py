@@ -2,12 +2,13 @@ import logging
 from common import message_protocol
 
 class InputStream:
-    def __init__(self, name, coordinator, process_data, sequence_aware=False):
+    def __init__(self, name, coordinator, process_data, sequence_aware=False, on_disconnect=None):
         self.name = name
         self.coordinator = coordinator
         self._process_data = process_data
         self.sequence_aware = sequence_aware
         self.current_batch_id = None
+        self.on_disconnect = on_disconnect
 
     def handle_message(self, raw,ack,nack):
         try:
@@ -53,4 +54,8 @@ class InputStream:
     def visit_control(self, control_message):
         self.coordinator.on_control(
             control_message.payload, control_message.from_client_id
-        )  
+        ) 
+
+    def visit_disconnect(self, disconnect_message):
+        if self.on_disconnect:
+            self.on_disconnect(disconnect_message)

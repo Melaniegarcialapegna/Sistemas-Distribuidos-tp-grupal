@@ -1,8 +1,9 @@
 from __future__ import annotations
 import logging
 import socket
+import threading
 import time
-from typing import Iterable, Optional, Tuple, TYPE_CHECKING
+from typing import Callable, Iterable, Optional, Tuple, TYPE_CHECKING
 
 from common.message_protocol.internal import TLVSerializer
 from common.message_protocol.msgtype import HeartbeatMessageType
@@ -64,7 +65,8 @@ class BaseHeartbeatSender:
 
     def send(self) -> None:
         """Envía un datagrama UDP de heartbeat a cada destino configurado."""
-        if self._sock is None:
+        sock = self._sock
+        if sock is None:
             return
         if self.log_intervals:
             if self._last_sent_at is None:
@@ -76,7 +78,7 @@ class BaseHeartbeatSender:
         try:
             for target in self.targets:
                 try:
-                    self._sock.sendto(self._payload, target)
+                    sock.sendto(self._payload, target)
                 except OSError as e:
                     logger.debug(f"[{self.service_name}] Error enviando heartbeat UDP a {target}: {e}")
         finally:
@@ -110,8 +112,7 @@ class ManualHeartbeatSender(BaseHeartbeatSender):
 
 class HeartbeatSender(BaseHeartbeatSender):
     """
-    Componente reutilizable para emitir heartbeats periódicos por UDP usando el timer
-    `call_later` del MiddlewareHandler (Workers y Watchdogs).
+    Componente reutilizable para emitir heartbeats periódicos por UDP desde un hilo daemon dedicado.
     """
 
     def __init__(
@@ -122,6 +123,7 @@ class HeartbeatSender(BaseHeartbeatSender):
         middleware_handler: Optional[MiddlewareHandler] = None,
         sock: Optional[socket.socket] = None,
         log_intervals: bool = False,
+        should_send: Optional[Callable[[], bool]] = None,
     ):
         super().__init__(
             targets=targets,
@@ -132,31 +134,44 @@ class HeartbeatSender(BaseHeartbeatSender):
             log_intervals=log_intervals,
         )
         self._running: bool = False
-        self._stopping: bool = False
+        self._stop_event = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        # funcion auxiliar opcional que devuelve True si se deben enviar heartbeats, False si no. Si es None, siempre se envían.
+        # sirve por si hay que hacer algun chequeo de estado antes de enviar (monitoreo de hilo de responses en gateway por ej)
+        self._should_send = should_send
 
     def start(self) -> None:
         """
-        Inicia el ciclo de envío periódico de heartbeats.
-        Es idempotente: si ya está corriendo, no inicia un segundo ciclo.
+        Inicia el hilo daemon de envío periódico de heartbeats.
+        Es idempotente: si ya está corriendo, no inicia un segundo hilo.
         """
         if self._running:
             return
         self._running = True
-        self._stopping = False
-        self._send()
+        self._stop_event.clear()
+        self._thread = threading.Thread(
+            target=self._run,
+            name=f"heartbeat-{self.service_name}",
+            daemon=True,
+        )
+        self._thread.start()
 
     def stop(self) -> None:
         """
-        Detiene el ciclo periódico de heartbeats y cierra el socket UDP.
+        Detiene el hilo de heartbeats, espera su finalización y cierra el socket UDP.
         """
-        self._stopping = True
         self._running = False
+        self._stop_event.set()
+        if self._thread is not None and threading.current_thread() is not self._thread:
+            self._thread.join(timeout=1.0)
+        self._thread = None
         self.close()
 
-    def _send(self) -> None:
-        if self._stopping:
-            return
-
-        self.send()
-        if not self._stopping and self.middleware_handler is not None:
-            self.middleware_handler.call_later(self.interval, self._send)
+    def _run(self) -> None:
+        while not self._stop_event.is_set():
+            if self._should_send is not None and not self._should_send():
+                self._running = False
+                break
+            self.send()
+            if self._stop_event.wait(self.interval):
+                break

@@ -7,7 +7,7 @@ import threading
 import message_handler
 from common import middleware, message_protocol
 from common.handshake.server_handshake_performer import ServerHandshakePerformer
-from common.heartbeat import ManualHeartbeatSender
+from common.heartbeat import HeartbeatSender
 from common.persistence import StateManager
 from common.utils import get_heartbeat_config
 from response_forwarder import ResponseForwarder
@@ -170,6 +170,20 @@ def handle_sigterm(server_socket, stop_event):
     _close_socket(server_socket)
 
 
+def _check_response_task(response_task, response_failed, server_socket):
+    if not response_task.ready():
+        return True
+    try:
+        response_task.get(timeout=0)
+    except Exception:
+        logging.exception("handle_client_response process terminated with exception")
+    else:
+        logging.error("handle_client_response process terminated unexpectedly")
+    response_failed.set()
+    _close_socket(server_socket)
+    return False
+
+
 def main():
     logging.basicConfig(level=logging.INFO)
 
@@ -191,20 +205,11 @@ def main():
                     handle_client_response, (client_list, reconnect_queue, finished_clients)
                 )
 
-                if hb_config:
-                    heartbeat_sender = ManualHeartbeatSender(
-                        targets=hb_config.targets,
-                        service_name=hb_config.service_name,
-                        interval=hb_config.interval,
-                        log_intervals=hb_config.log_intervals,
-                    )
-
                 stop_event = threading.Event()
+                response_failed = threading.Event()
                 try:
                     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server_socket:
                         server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                        if hb_config:
-                            server_socket.settimeout(hb_config.interval)
                         logging.info("Listening to connections")
                         server_socket.bind((SERVER_HOST, SERVER_PORT))
                         server_socket.listen()
@@ -214,27 +219,32 @@ def main():
                         signal.signal(signal.SIGTERM, signal_handler)
                         signal.signal(signal.SIGINT, signal_handler)
 
+                        if hb_config:
+                            heartbeat_sender = HeartbeatSender(
+                                targets=hb_config.targets,
+                                service_name=hb_config.service_name,
+                                interval=hb_config.interval,
+                                log_intervals=hb_config.log_intervals,
+                                should_send=lambda: _check_response_task(
+                                    response_task, response_failed, server_socket
+                                ),
+                            )
+                            heartbeat_sender.start()
+
                         while True:
                             if stop_event.is_set():
                                 return 0
-                            if response_task.ready():
-                                try:
-                                    response_task.get(timeout=0)
-                                except Exception:
-                                    logging.exception("handle_client_response process terminated with exception")
-                                else:
-                                    logging.error("handle_client_response process terminated unexpectedly")
+                            if response_failed.is_set():
                                 return 1
-                            if heartbeat_sender is not None:
-                                heartbeat_sender.maybe_send()
+                            if hb_config is None and response_task.ready():
+                                _check_response_task(response_task, response_failed, server_socket)
+                                return 1
 
                             try:
                                 client_socket, _ = server_socket.accept()
-                            except socket.timeout:
-                                if stop_event.is_set():
-                                    return 0
-                                continue
                             except socket.error:
+                                if response_failed.is_set():
+                                    return 1
                                 if not stop_event.is_set():
                                     logging.error("The connection with the client was lost")
                                     return 1
@@ -304,9 +314,9 @@ def main():
     finally:
         if heartbeat_sender is not None:
             try:
-                heartbeat_sender.close()
+                heartbeat_sender.stop()
             except Exception as e:
-                logging.debug(f"Error closing heartbeat sender: {e}")
+                logging.debug(f"Error stopping heartbeat sender: {e}")
         client_id_state_manager.close()
 
     return 0

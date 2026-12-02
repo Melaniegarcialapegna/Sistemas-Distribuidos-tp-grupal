@@ -162,7 +162,7 @@ class TestBaseWorker(unittest.TestCase):
             with self.assertRaises(KeyError):
                 self.worker._start_heartbeat()
 
-    def test_visit_batch_calls_maybe_send_between_articles(self):
+    def test_visit_batch_does_not_call_maybe_send_between_articles(self):
         from common.message_protocol.msgtype import BatchMessageType
 
         self.worker.heartbeat_sender = MagicMock()
@@ -175,7 +175,7 @@ class TestBaseWorker(unittest.TestCase):
         self.worker.visit_batch(batch_msg)
 
         self.assertEqual(self.worker.process_data.call_count, 3)
-        self.assertEqual(self.worker.heartbeat_sender.maybe_send.call_count, 3)
+        self.worker.heartbeat_sender.maybe_send.assert_not_called()
 
     def test_visit_disconnect_cleans_worker_and_coordinator_state(self):
         from common.eof_coordinator.queue_eof_coordinator import QueueEofCoordinator

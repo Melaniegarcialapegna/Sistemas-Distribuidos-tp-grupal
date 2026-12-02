@@ -48,8 +48,6 @@ class ResultDispatcherService:
         self.output_handler.send(CLIENT_RESPONSES_QUEUE, TLVSerializer.serialize_message(message))
 
     def _on_message(self, message, ack, nack):
-        if self.heartbeat_sender is not None:
-            self.heartbeat_sender.maybe_send()
         try:
             self.dispatcher.handle(message)
             ack()

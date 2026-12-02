@@ -33,20 +33,13 @@ class StatefulWorker(BaseWorker):
                 except Exception as e:
                     logging.debug(f"Error while closing state manager: {e}")
 
-    def _maybe_send_heartbeat(self) -> None:
-        if self.heartbeat_sender is not None:
-            self.heartbeat_sender.maybe_send()
-
     def recover_state(self) -> None:
         t0 = time.monotonic()
-        self._maybe_send_heartbeat()
         snapshot_state, wal_deltas = self.state_manager.start()
         if snapshot_state is not None:
             self.restore_snapshot(snapshot_state)
-        self._maybe_send_heartbeat()
         for delta in wal_deltas:
             self.apply_delta(delta)
-            self._maybe_send_heartbeat()
         elapsed = time.monotonic() - t0
         logging.info(
             "State recovery completed in %.3fs (snapshot=%s, deltas=%d)",
@@ -65,8 +58,6 @@ class StatefulWorker(BaseWorker):
 
         for payload in batch_message.payload:
             self.process_data(client_id, payload)
-            if self.heartbeat_sender is not None:
-                self.heartbeat_sender.maybe_send()
 
         delta = self.build_batch_delta(client_id)
         if delta is not None:
@@ -78,12 +69,7 @@ class StatefulWorker(BaseWorker):
         try:
             self.state_manager.append(client_id, batch_id, delta)
             if self.state_manager.should_snapshot():
-                # mandamos heartbeats antes y después de crear el snapshot para evitar que el watchdog nos mate mientras hacemos I/O
-                if self.heartbeat_sender is not None:
-                    self.heartbeat_sender.maybe_send()
                 self.state_manager.create_snapshot(self.serialize_state)
-                if self.heartbeat_sender is not None:
-                    self.heartbeat_sender.maybe_send()
         except Exception:
             logging.exception("update_state falló client=%s batch_id=%r",
                             client_id, batch_id)

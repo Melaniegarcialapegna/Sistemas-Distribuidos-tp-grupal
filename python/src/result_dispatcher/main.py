@@ -18,7 +18,7 @@ REPLICA_ID = os.environ.get("REPLICA_ID", "0")
 DISPATCHER_INDEX = int(os.environ.get("DISPATCHER_INDEX", REPLICA_ID))  
 QUERIES = [int(q) for q in os.environ.get("QUERIES", "1,2,3,4,5").split(",") if q.strip()]
 EXPECTED_EOFS = {q: int(os.environ.get(f"Q{q}_EOF_EXPECTED", "1")) for q in QUERIES}
-DEDUP_QUERIES = [int(q) for q in os.environ.get("DEDUP_QUERIES", "1,2,5").split(",") if q.strip()]
+DEDUP_QUERIES = [int(q) for q in os.environ.get("DEDUP_QUERIES", "1,2").split(",") if q.strip()]
 STATE_DIR = os.environ.get("STATE_DIR")
 SNAPSHOT_EVERY = int(os.environ.get("SNAPSHOT_EVERY", "500"))
 

@@ -14,8 +14,7 @@ class ResultDispatcher:
     Recibe lo que publican los ultimos nodos de cada query y le deja al gateway los mensajes ya
     serializados en el formato del cliente:
 
-    - Descarta batches duplicados por (cliente, query, batch_id): es lo que frena el duplicado que genera un nodo
-      final que cae justo despues de enviar. 
+    - Identifica los batches de Q3/Q4/Q5 por replica emisora y batch_id.
     - Cuenta EOFs por replica distinta (un EOF reenviado no suma) y avisa QUERY_DONE una sola vez.
     - El ultimo QUERY_DONE del cliente va marcado como final, asi el gateway se lo olvida.
 
@@ -48,8 +47,17 @@ class ResultDispatcher:
         client_id, batch_id = message.from_client_id, message.batch_id
         rows_by_query = {}
         for row in message.payload:
-            rows_by_query.setdefault(row[0], []).append(row[1:])
-        for query_id, rows in rows_by_query.items():
+            query_id = row[0]
+            if query_id in (external.Query.Q3, external.Query.Q4, external.Query.Q5):
+                if len(row) < 2:
+                    raise ValueError(f"Q{query_id} result row is missing its replica ID")
+                replica_id = str(row[1])
+                result_row = row[2:]
+            else:
+                replica_id = None
+                result_row = row[1:]
+            rows_by_query.setdefault((query_id, replica_id), []).append(result_row)
+        for (query_id, replica_id), rows in rows_by_query.items():
             if query_id not in self.expected_eofs or query_id in self._done.get(client_id, ()):
                 continue
             seen = (

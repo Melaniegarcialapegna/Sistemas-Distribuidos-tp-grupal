@@ -151,8 +151,6 @@ class BaseWorker(ABC):
         try:
             for payload in batch_message.payload:
                 self.process_data(client_id, payload)
-                if self.heartbeat_sender is not None:
-                    self.heartbeat_sender.maybe_send()
             self._flush_pending(client_id)
         except Exception:
             self.outgoing_batches.pop(client_id, None) #descarto lo emitido a medias

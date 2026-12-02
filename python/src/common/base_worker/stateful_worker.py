@@ -16,7 +16,7 @@ class StatefulWorker(BaseWorker):
 
     def start(self) -> None:
         try:
-            self._init_heartbeat()
+            self._start_heartbeat()
             self.recover_state()
         except Exception:
             self.stop()

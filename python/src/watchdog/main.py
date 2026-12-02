@@ -5,6 +5,7 @@ import socket
 import sys
 import threading
 import time
+from selectors import DefaultSelector, EVENT_READ
 from typing import Any, Callable, List, Optional, Tuple
 
 from common import middleware
@@ -13,6 +14,7 @@ from common.message_protocol.internal import TLVDeserializer, TLVSerializer
 from common.message_protocol.msgtype import BullyMessageType, HeartbeatMessageType
 from common.middleware.middleware_handler import MiddlewareHandler
 from common.utils import get_watchdog_config
+from common.message_protocol import internal
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +45,7 @@ class Watchdog:
         initial_grace_period: float,
         revive_grace_period: float,
         heartbeat_targets: Optional[List[Tuple[str, int]]] = None,
-        heartbeat_udp_port: int = 9000,
+        heartbeat_tcp_port: int = 9000,
         log_heartbeat_intervals: bool = False,
         middleware_handler: Optional[MiddlewareHandler] = None,
         docker_client: Optional[Any] = None,
@@ -56,7 +58,7 @@ class Watchdog:
         self.total_watchdogs = int(total_watchdogs)
         self.election_timeout = float(election_timeout)
         self.heartbeat_targets: List[Tuple[str, int]] = list(heartbeat_targets or [])
-        self.heartbeat_udp_port = int(heartbeat_udp_port)
+        self.heartbeat_tcp_port = int(heartbeat_tcp_port)
         self.watchdog_exchange_name = watchdog_exchange_name
         self.initial_grace_period = float(initial_grace_period)
         self.revive_grace_period = float(revive_grace_period)
@@ -82,8 +84,9 @@ class Watchdog:
         }
 
         self._hb_lock = threading.Lock()
-        self._udp_sock: Optional[socket.socket] = None
-        self._udp_thread: Optional[threading.Thread] = None
+        self._tcp_sock: Optional[socket.socket] = None
+        self._selector: Optional[DefaultSelector] = None
+        self._tcp_thread: Optional[threading.Thread] = None
 
         self._reviving_lock = threading.Lock()
         self._reviving_threads: dict[str, threading.Thread] = {}
@@ -100,7 +103,7 @@ class Watchdog:
             docker_client if docker_client is not None else self._init_docker_client()
         )
 
-        # Emisor de Heartbeats propio del Watchdog (por UDP vía call_later de Pika)
+        # Emisor de Heartbeats propio del Watchdog (por TCP via hilo dedicado interno)
         self.heartbeat_sender = (
             heartbeat_sender
             if heartbeat_sender is not None
@@ -118,8 +121,8 @@ class Watchdog:
         self._setup_signals()
 
     def _init_docker_client(self) -> Optional[Any]:
+        import docker # hago el import aca para que no falle si no esta instalado y no se va a usar (ej. en tests de integración sin docker)
         try:
-            import docker
             client = docker.DockerClient(base_url="unix://var/run/docker.sock")
             logger.info("Connected to Docker socket successfully.")
             return client
@@ -158,11 +161,11 @@ class Watchdog:
             f"Cluster size: {self.total_watchdogs}. Monitoring: {self.watchlist}"
         )
 
-        # 1. Iniciar la emisión periódica de heartbeats UDP de este watchdog
+        # 1. Iniciar la emisión periódica de heartbeats TCP de este watchdog
         self.heartbeat_sender.start()
 
-        # 2. Iniciar hilo receptor de heartbeats por UDP
-        self._start_udp_receiver()
+        # 2. Iniciar hilo receptor de heartbeats por TCP
+        self._start_tcp_receiver()
 
         # 3. Suscribirse al exchange direct de control entre Watchdogs
         # Recibe mensajes punto a punto (watchdog_{id}) y broadcasts (watchdog_broadcast)
@@ -191,31 +194,59 @@ class Watchdog:
         finally:
             self.stop()
 
-    def _start_udp_receiver(self) -> None:
-        """Abre el socket UDP y lanza el hilo dedicado a recibir heartbeats."""
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    def _start_tcp_receiver(self) -> None:
+        """Abre el socket TCP y lanza el hilo dedicado a recibir heartbeats."""
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind(("0.0.0.0", self.heartbeat_udp_port))
-        self._udp_sock = sock
+        sock.bind(("0.0.0.0", self.heartbeat_tcp_port))
+        sock.listen()
+        sock.setblocking(False)
+        self._tcp_sock = sock
+        self._selector = DefaultSelector()
+        self._selector.register(sock, EVENT_READ, data=None)
 
-        def _udp_loop():
+        def _tcp_loop():
             while not self._stopping:
                 try:
-                    data, _ = sock.recvfrom(4096)
+                    for key, _ in self._selector.select(timeout=1.0):
+                        # si no hay data entonces es un socket nuevo
+                        if key.data is None:
+                            conn, _ = self._tcp_sock.accept()
+                            conn.setblocking(False)
+                            self._selector.register(conn, EVENT_READ, data=bytearray())
+                        # si hay data entonces es un socket ya registrado donde recibimos datos de un heartbeat
+                        else:
+                            conn = key.fileobj
+                            data = key.data
+                            try:
+                                chunk = conn.recv(4096)
+                            except OSError:
+                                chunk = b""
+
+                            if not chunk:
+                                self._selector.unregister(conn)
+                                conn.close()
+                                continue
+
+                            data.extend(chunk)
+                            while True:
+                                heartbeat, bytes_read = internal.extract_heartbeat_from_buffer(data)
+                                if not heartbeat:
+                                    break
+                                self.visit_heartbeat(heartbeat)
+                                # Remove the processed bytes from the data
+                                data[:] = data[bytes_read:]
                 except OSError:
                     break
-                if not data or self._stopping:
-                    break
-                self._handle_heartbeat(data)
 
-        self._udp_thread = threading.Thread(
-            target=_udp_loop,
-            name=f"watchdog-udp-{self.replica_id}",
+        self._tcp_thread = threading.Thread(
+            target=_tcp_loop,
+            name=f"watchdog-tcp-{self.replica_id}",
             daemon=True,
         )
-        self._udp_thread.start()
+        self._tcp_thread.start()
         logger.info(
-            f"[{self.replica_id}] UDP heartbeat receiver listening on 0.0.0.0:{self.heartbeat_udp_port}"
+            f"[{self.replica_id}] TCP heartbeat receiver listening on 0.0.0.0:{self.heartbeat_tcp_port}"
         )
 
     def stop(self) -> None:
@@ -234,19 +265,25 @@ class Watchdog:
             self.rabbit_handler.close()
         except Exception as e:
             logger.debug(f"[{self.replica_id}] Error closing rabbit handler: {e}")
-        if self._udp_sock is not None:
+        if self._tcp_sock is not None:
             try:
-                self._udp_sock.shutdown(socket.SHUT_RDWR)
+                self._tcp_sock.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
             try:
-                self._udp_sock.close()
+                self._tcp_sock.close()
             except OSError:
                 pass
-            self._udp_sock = None
-        if self._udp_thread is not None:
-            self._udp_thread.join(timeout=2.0)
-            self._udp_thread = None
+            self._tcp_sock = None
+        if self._tcp_thread is not None:
+            self._tcp_thread.join(timeout=2.0)
+            self._tcp_thread = None
+        if self._selector is not None:
+            try:
+                self._selector.close()
+            except OSError:
+                pass
+            self._selector = None
         self._join_revive_threads()
 
     def _join_revive_threads(self, timeout: Optional[float] = None) -> None:
@@ -605,7 +642,7 @@ if __name__ == "__main__":
         initial_grace_period=config.initial_grace_period,
         revive_grace_period=config.revive_grace_period,
         heartbeat_targets=config.heartbeat.targets,
-        heartbeat_udp_port=config.heartbeat_udp_port,
+        heartbeat_tcp_port=config.heartbeat_tcp_port,
         log_heartbeat_intervals=config.heartbeat.log_intervals,
     )
     watchdog.start()

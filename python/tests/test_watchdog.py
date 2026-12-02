@@ -120,24 +120,24 @@ class TestWatchdog(unittest.TestCase):
             initial_grace_period=initial_grace_period,
             revive_grace_period=revive_grace_period,
             heartbeat_targets=[("127.0.0.1", 0)],
-            heartbeat_udp_port=0,
+            heartbeat_tcp_port=0,
             middleware_handler=self.handler,
             docker_client=self.mock_docker,
         )
 
-    def test_start_subscribes_to_control_exchange_and_starts_udp_receiver(self):
+    def test_start_subscribes_to_control_exchange_and_starts_tcp_receiver(self):
         wd = self._create_watchdog(replica_id=1, total_watchdogs=3)
         observed = {}
 
         def _check_while_running():
-            observed["sock"] = wd._udp_sock
-            observed["thread"] = wd._udp_thread
-            observed["alive"] = wd._udp_thread.is_alive() if wd._udp_thread else False
+            observed["sock"] = wd._tcp_sock
+            observed["thread"] = wd._tcp_thread
+            observed["alive"] = wd._tcp_thread.is_alive() if wd._tcp_thread else False
 
         self.handler.start_consuming = _check_while_running
         wd.start()
 
-        # Debe haberse suscripto solo al exchange direct de control (heartbeats van por UDP)
+        # Debe haberse suscripto solo al exchange direct de control (heartbeats van por TCP)
         self.assertEqual(len(self.handler.subscribed_exchanges), 1)
 
         ctrl_sub = self.handler.subscribed_exchanges[0]
@@ -149,19 +149,18 @@ class TestWatchdog(unittest.TestCase):
         self.assertIsNotNone(observed.get("sock"))
         self.assertIsNotNone(observed.get("thread"))
         self.assertTrue(observed.get("alive"))
-        self.assertIsNone(wd._udp_sock)
-        self.assertIsNone(wd._udp_thread)
+        self.assertIsNone(wd._tcp_sock)
+        self.assertIsNone(wd._tcp_thread)
 
-    def test_udp_receiver_updates_heartbeat_and_stops_cleanly(self):
-        import socket
+    def test_tcp_receiver_updates_heartbeat_and_stops_cleanly(self):
         from common.heartbeat import ManualHeartbeatSender
 
         wd = self._create_watchdog(replica_id=0, total_watchdogs=1, watchlist=["worker_0"], initial_grace_period=0.0)
         old_ts = wd.received_heartbeats["worker_0"]
 
-        # Arrancamos solo el receptor UDP en puerto efímero
-        wd._start_udp_receiver()
-        port = wd._udp_sock.getsockname()[1]
+        # Arrancamos solo el receptor TCP en puerto efímero
+        wd._start_tcp_receiver()
+        port = wd._tcp_sock.getsockname()[1]
 
         sender = ManualHeartbeatSender(targets=[("127.0.0.1", port)], service_name="worker_0", interval=1.0)
         try:
@@ -174,7 +173,7 @@ class TestWatchdog(unittest.TestCase):
         finally:
             sender.close()
             wd.stop()
-        self.assertIsNone(wd._udp_thread)
+        self.assertIsNone(wd._tcp_thread)
 
     def test_startup_highest_id_becomes_leader_directly(self):
         # Replica 2 es la mayor (total_watchdogs=3)

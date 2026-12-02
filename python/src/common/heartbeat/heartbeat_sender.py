@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 class BaseHeartbeatSender:
     """
-    Clase base con la lógica común para serializar y emitir heartbeats por UDP.
+    Clase base con la lógica común para serializar y emitir heartbeats por TCP.
     """
 
     def __init__(
@@ -29,11 +29,11 @@ class BaseHeartbeatSender:
         log_intervals: bool = False,
     ):
         """
-        :param targets: Destinos UDP (host, port) de los Watchdogs.
+        :param targets: Destinos TCP (host, port) de los Watchdogs.
         :param service_name: Nombre o ID del servicio emisor (ej: 'word_counter_0', 'gateway').
         :param interval: Intervalo entre latidos en segundos.
         :param middleware_handler: Instancia opcional de MiddlewareHandler para scheduling con call_later.
-        :param sock: Socket UDP opcional (inyectable para tests).
+        :param sock: Socket TCP opcional (inyectable para tests).
         :param log_intervals: Si es True, loguea el tiempo transcurrido entre envíos de heartbeats.
         """
         self.service_name = service_name
@@ -41,9 +41,7 @@ class BaseHeartbeatSender:
         self.middleware_handler = middleware_handler
         self.log_intervals = bool(log_intervals)
         self.targets = self._resolve_targets(targets)
-        self._sock: Optional[socket.socket] = (
-            sock if sock is not None else socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        )
+        self._connections = self._create_connections(self.targets, sock) # {(host, port): socket}
         self._payload = TLVSerializer.serialize_message(
             HeartbeatMessageType(payload=[self.service_name])
         )
@@ -63,10 +61,32 @@ class BaseHeartbeatSender:
                 resolved.append((host_str, port_int))
         return resolved
 
+    def _create_connections(self, targets: Iterable[Tuple[str, int]], sock: Optional[socket.socket]) -> dict[Tuple[str, int], socket.socket]:
+        """Crea y conecta sockets TCP a los destinos especificados."""
+        connections: dict[Tuple[str, int], socket.socket] = {}
+        for host, port in targets:
+            try:
+                conn = self._connect_to(host, port) if sock is None else sock
+                connections[(host, port)] = conn
+            except OSError as e:
+                logger.debug(f"[{self.service_name}] No se pudo conectar a {host}:{port}: {e}")
+        return connections
+
+    def _connect_to(self, host: str, port: int) -> Optional[socket.socket]:
+        """Crea y conecta un socket TCP a un destino específico."""
+        try:
+            conn = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            conn.settimeout(0.5) # timeout de conexión corto para no bloquear el envío de heartbeats
+            conn.connect((host, port))
+            return conn
+        except OSError as e:
+            logger.debug(f"[{self.service_name}] No se pudo conectar a {host}:{port}: {e}")
+            conn.close()
+            return None
+
     def send(self) -> None:
-        """Envía un datagrama UDP de heartbeat a cada destino configurado."""
-        sock = self._sock
-        if sock is None:
+        """Envía un datagrama TCP de heartbeat a cada destino configurado."""
+        if self._connections is None:
             return
         if self.log_intervals:
             if self._last_sent_at is None:
@@ -76,11 +96,22 @@ class BaseHeartbeatSender:
                     f"[{self.service_name}] Heartbeat enviado (delta={time.monotonic() - self._last_sent_at:.3f}s)"
                 )
         try:
-            for target in self.targets:
+            for (host, port), conn in self._connections.items():
                 try:
-                    sock.sendto(self._payload, target)
+                    if conn is None:
+                        # si no hay conexión previa, intentamos reconectar
+                        conn = self._connect_to(host, port)
+                        if conn is not None:
+                            self._connections[(host, port)] = conn
+                        else:
+                            # si vuelve a fallar la conexión, no se intenta enviar el heartbeat
+                            continue
+                    conn.sendall(self._payload)
                 except OSError as e:
-                    logger.debug(f"[{self.service_name}] Error enviando heartbeat UDP a {target}: {e}")
+                    logger.debug(f"[{self.service_name}] Error enviando heartbeat TCP: {e}")
+                    conn.close()
+                    # tratamos de reconectar para el próximo heartbeat
+                    self._connections[(host, port)] = self._connect_to(host, port)
         finally:
             self._last_sent_at = time.monotonic()
 
@@ -93,26 +124,29 @@ class BaseHeartbeatSender:
         return False
 
     def close(self) -> None:
-        """Cierra el socket UDP asociado."""
-        if self._sock is not None:
-            try:
-                self._sock.close()
-            except OSError:
-                pass
-            finally:
-                self._sock = None
+        """Cierra el socket TCP asociado."""
+        if self._connections is not None:
+            for conn in self._connections.values():
+                if conn is None:
+                    continue
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+        self._connections = None
+        self._sock = None
 
 
 class ManualHeartbeatSender(BaseHeartbeatSender):
     """
-    Emisor de heartbeats bajo demanda por UDP para loops que no corren sobre el event loop de Pika
+    Emisor de heartbeats bajo demanda por TCP para loops que no corren sobre el event loop de Pika
     (por ejemplo, un servidor bloqueado en socket.accept() con timeout).
     """
 
 
 class HeartbeatSender(BaseHeartbeatSender):
     """
-    Componente reutilizable para emitir heartbeats periódicos por UDP desde un hilo daemon dedicado.
+    Componente reutilizable para emitir heartbeats periódicos por TCP desde un hilo daemon dedicado.
     """
 
     def __init__(
@@ -158,7 +192,7 @@ class HeartbeatSender(BaseHeartbeatSender):
 
     def stop(self) -> None:
         """
-        Detiene el hilo de heartbeats, espera su finalización y cierra el socket UDP.
+        Detiene el ciclo periódico de heartbeats y cierra el socket TCP.
         """
         self._running = False
         self._stop_event.set()

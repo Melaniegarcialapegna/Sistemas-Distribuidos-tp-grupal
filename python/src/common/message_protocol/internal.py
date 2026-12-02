@@ -156,6 +156,7 @@ class TLVDeserializer:
     @staticmethod
     def deserialize(message):
         return tlv.deserialize_tlv(message)
+    
     @staticmethod
     def deserialize_batch(batch_message):
         """
@@ -186,3 +187,30 @@ _DESERIALIZERS = {
     MESSAGE_TYPE_REPRESENTATIONS['BULLY']: (TLVDeserializer._deserialize_system_message, BullyMessageType),
     MESSAGE_TYPE_REPRESENTATIONS['DISCONNECT']: (TLVDeserializer._deserialize_client_message, DisconnectMessageType),
 }
+
+def extract_heartbeat_from_buffer(buffer):
+    """
+    Extrae un mensaje de latido (heartbeat) del buffer dado.
+
+    :param buffer: Un objeto bytes que representa el buffer de datos.
+    :return: Una instancia de HeartbeatMessageType si se encuentra un mensaje de latido válido, None en caso contrario.
+    """
+    # estructura del heartbeat: [type_byte (1 byte)] + [payload (TLV)]
+    # payload: service_name (string) => [type_byte (1 byte)] + [tlv_type (1 byte)] + [length (4 bytes)] + [service_name (bytes)]
+    if len(buffer) < 6:
+        return None, 0
+
+    type_byte = buffer[0]
+    if type_byte != MESSAGE_TYPE_REPRESENTATIONS['HEARTBEAT']:
+        return None, 0 # quizas tirar excepcion?
+
+    tlv_type_byte = buffer[1]
+    if tlv_type_byte != tlv.TYPE_REPRESENTATIONS['STRING']:
+        return None, 0
+
+    service_name_length = int.from_bytes(buffer[2:6], 'big')
+    if len(buffer) < 6 + service_name_length:
+        return None, 0
+
+    service_name = bytes(buffer[6:6 + service_name_length]).decode("utf-8")
+    return HeartbeatMessageType([service_name]), 6 + service_name_length

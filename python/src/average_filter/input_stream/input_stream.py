@@ -2,13 +2,14 @@ import logging
 from common import message_protocol
 
 class InputStream:
-    def __init__(self, name, coordinator, process_data, sequence_aware=False, on_disconnect=None):
+    def __init__(self, name, coordinator, process_data, sequence_aware=False, on_disconnect=None, on_batch_end=None):
         self.name = name
         self.coordinator = coordinator
         self._process_data = process_data
         self.sequence_aware = sequence_aware
         self.current_batch_id = None
         self.on_disconnect = on_disconnect
+        self.on_batch_end = on_batch_end
 
     def handle_message(self, raw,ack,nack):
         try:
@@ -37,11 +38,15 @@ class InputStream:
                     return
                 for payload in batch_message.payload:
                     self._process_data(client_id, payload)
+                if self.on_batch_end is not None:
+                    self.on_batch_end(client_id)
                 self.coordinator.on_batch_processed(client_id, batch_id)
                 return
 
             for payload in batch_message.payload:
                 self._process_data(batch_message.from_client_id, payload)
+            if self.on_batch_end is not None:
+                self.on_batch_end(client_id)
             self.coordinator.on_data_processed(
                 batch_message.from_client_id, len(batch_message.payload)
             )

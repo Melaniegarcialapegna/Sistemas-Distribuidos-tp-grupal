@@ -47,7 +47,12 @@ class AverageFilterWorker(BaseWorker):
         self.eof_coordinator = queue_coordinator
 
         self.recent = InputStream(
-            "recent", queue_coordinator, self._on_recent_data, sequence_aware=True, on_disconnect=self.visit_disconnect
+            "recent",
+            queue_coordinator,
+            self._on_recent_data,
+            sequence_aware=True,
+            on_disconnect=self.visit_disconnect,
+            on_batch_end=self._on_recent_batch_end,
         )
 
         exchange_coordinator = ExchangeEofCoordinator(
@@ -158,6 +163,10 @@ class AverageFilterWorker(BaseWorker):
         else:
             self._emit_if_above_average(client_id, url, lenght)
 
+    def _on_recent_batch_end(self, client_id):
+        if client_id in self.clients_average:
+            self._flush_all(client_id)
+
     def _on_recent_barrier(self, client_id, total_batches=None):
         self._barrier_reached(client_id)
 
@@ -194,6 +203,7 @@ class AverageFilterWorker(BaseWorker):
         logging.info(f"Client {client_id}: average={average}")
         for url, lenght in self.store.read_all(client_id):
             self._emit_if_above_average(client_id, url, lenght)
+        self._flush_all(client_id)
         self.store.delete(client_id)
 
     def _emit_if_above_average(self, client_id, url, lenght):

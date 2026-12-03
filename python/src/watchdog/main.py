@@ -647,7 +647,7 @@ class Watchdog:
 
         def _restart():
             container = self.docker_client.containers.get(service)
-            logging.info(f"[{self.replica_id}] Restarting container '{service}'...")
+            logger.warning(f"[{self.replica_id}] Reviving container '{service}' (last heartbeat timed out). timeout = {self._get_heartbeat_timeout(service)}s")
             container.restart()
 
         self._spawn_revive(service, _restart, action_name="revive")

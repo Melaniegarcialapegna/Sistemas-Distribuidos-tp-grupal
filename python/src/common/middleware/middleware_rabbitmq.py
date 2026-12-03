@@ -16,6 +16,7 @@ from .middleware import (
 HEARTBEAT_TIMEOUT = int(os.environ.get("RABBITMQ_HEARTBEAT", 300))  # 5 minutos por defecto
 CONNECT_MAX_ATTEMPTS = int(os.environ.get("RABBITMQ_CONNECT_RETRIES", 10))
 CONNECT_RETRY_DELAY = float(os.environ.get("RABBITMQ_CONNECT_RETRY_DELAY", 0.5))
+PREFETCH_COUNT = int(os.environ.get("RABBITMQ_PREFETCH_COUNT", 20))
 
 
 class MessageMiddlewareRabbitMQ:
@@ -34,6 +35,8 @@ class MessageMiddlewareRabbitMQ:
             try:
                 self.connection = pika.BlockingConnection(params)
                 self.channel = self.connection.channel()
+                if PREFETCH_COUNT > 0:
+                    self.channel.basic_qos(prefetch_count=PREFETCH_COUNT)
                 self.consuming = False
                 return
             except (socket.gaierror, OSError, *self.PIKA_DISCONNECTION_ERRORS) as error:

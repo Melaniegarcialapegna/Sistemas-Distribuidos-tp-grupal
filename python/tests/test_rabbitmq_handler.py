@@ -81,8 +81,19 @@ class TestRabbitMQHandler(unittest.TestCase):
         self.assertEqual(self.handler.host, "test_host")
         self.mock_connection_cls.assert_called_once()
         self.mock_connection.channel.assert_called_once()
+        self.mock_channel.basic_qos.assert_called_once_with(prefetch_count=20)
         self.assertEqual(self.handler.queue_names, [])
         self.assertEqual(self.handler.exchange_names, {})
+
+    def test_init_custom_prefetch_count(self):
+        self.mock_channel.reset_mock()
+        RabbitMQHandler(host="test_host", prefetch_count=5)
+        self.mock_channel.basic_qos.assert_called_once_with(prefetch_count=5)
+
+    def test_init_zero_prefetch_skips_basic_qos(self):
+        self.mock_channel.reset_mock()
+        RabbitMQHandler(host="test_host", prefetch_count=0)
+        self.mock_channel.basic_qos.assert_not_called()
 
     @patch("src.common.middleware.rabbitmq_handler.pika.BlockingConnection")
     def test_init_connection_error_raises_disconnected(self, mock_conn):

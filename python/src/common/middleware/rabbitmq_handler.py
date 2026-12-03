@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 HEARTBEAT_TIMEOUT = int(os.environ.get("RABBITMQ_HEARTBEAT", 300))  # 5 minutos por defecto
 CONNECT_MAX_ATTEMPTS = int(os.environ.get("RABBITMQ_CONNECT_RETRIES", 10))
 CONNECT_RETRY_DELAY = float(os.environ.get("RABBITMQ_CONNECT_RETRY_DELAY", 0.5))
+PREFETCH_COUNT = int(os.environ.get("RABBITMQ_PREFETCH_COUNT", 20))
 
 
 class RabbitMQHandler(MiddlewareHandler):
@@ -38,15 +39,18 @@ class RabbitMQHandler(MiddlewareHandler):
         self,
         host: str = "localhost",
         connection_params: Optional[pika.ConnectionParameters] = None,
+        prefetch_count: Optional[int] = None,
     ):
         """
         Inicializa la conexión y canal con RabbitMQ.
 
         :param host: Dirección del broker RabbitMQ.
         :param connection_params: Instancia opcional de pika.ConnectionParameters.
+        :param prefetch_count: Límite de mensajes sin ACK por consumidor (0 para deshabilitar).
         """
         self.host = host
         self.connection_params = connection_params
+        self.prefetch_count = PREFETCH_COUNT if prefetch_count is None else int(prefetch_count)
         self.consuming: bool = False
         self.queue_names: List[str] = []
         self.exchange_names: Dict[str, List[str]] = {}
@@ -66,6 +70,8 @@ class RabbitMQHandler(MiddlewareHandler):
             try:
                 self.connection = pika.BlockingConnection(params)
                 self.channel = self.connection.channel()
+                if self.prefetch_count > 0:
+                    self.channel.basic_qos(prefetch_count=self.prefetch_count)
                 for q in list(self.declared_queues):
                     self.channel.queue_declare(queue=q, durable=True)
                 for ex in list(self.declared_exchanges):

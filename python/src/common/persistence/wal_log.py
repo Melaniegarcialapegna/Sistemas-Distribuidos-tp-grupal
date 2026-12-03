@@ -1,11 +1,11 @@
-import json
+from common.message_protocol import tlv_protocol as tlv
 import logging
 import os
 from pathlib import Path
 
 class StateManager:
-    SNAPSHOT_FILENAME = "snapshot.json"
-    SNAPSHOT_TMP_FILENAME = "snapshot.json.tmp"
+    SNAPSHOT_FILENAME = "snapshot.BIN"
+    SNAPSHOT_TMP_FILENAME = "snapshot.BIN.tmp"
     WAL_FILENAME = "wal.log"
 
     def __init__(self, state_dir, snapshot_every):
@@ -27,7 +27,7 @@ class StateManager:
         self._state_dir.mkdir(parents=True, exist_ok=True)
         snapshot_state = self._load_snapshot()
         wal_deltas = self._replay_wal()
-        self._wal_file = open(self._wal_path, "a", encoding="utf-8")
+        self._wal_file = open(self._wal_path, "ab")
         return snapshot_state, wal_deltas
 
     def already_processed(self, client_id, batch_id):
@@ -46,7 +46,7 @@ class StateManager:
             "delta": delta,
         }
 
-        self._wal_file.write(json.dumps(record) + "\n")
+        self._wal_file.write(tlv.serialize_dict(record))
         self._wal_file.flush()
         os.fsync(self._wal_file.fileno())
 
@@ -68,8 +68,8 @@ class StateManager:
             "state": state_callback(),
         }
 
-        with open(self._snapshot_tmp_path, "w", encoding="utf-8") as tmp_file:
-            json.dump(snapshot_payload, tmp_file)
+        with open(self._snapshot_tmp_path, "wb") as tmp_file:
+            tmp_file.write(tlv.serialize_dict(snapshot_payload))
             tmp_file.flush()
             os.fsync(tmp_file.fileno())
 
@@ -86,8 +86,15 @@ class StateManager:
         if not self._snapshot_path.exists():
             return None
 
-        with open(self._snapshot_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
+        with open(self._snapshot_path, "rb") as f:
+            raw = f.read()
+
+        if not raw:
+            return None
+        parsed = tlv.deserialize_tlv(raw)
+        if not parsed or not isinstance(parsed[0], dict):
+            raise ValueError("Invalid snapshot TLV payload")
+        data = parsed[0]
 
         self._lsn = data.get("lsn", 0)
         self._processed = {
@@ -100,27 +107,70 @@ class StateManager:
             return []
 
         deltas = []
-        with open(self._wal_path, "r", encoding="utf-8") as wal_file:
-            for line_number, raw_line in enumerate(wal_file, start=1):
-                line = raw_line.strip()
-                if not line:
-                    continue
+        valid_offset = 0
+        truncated = False
+        header_size = 1 + tlv.LENGTH_BYTES
+
+        # abrir el archivo asi asegura que se lean N bytes en read(), si lee menos de N bytes, es EOF
+        with open(self._wal_path, "rb") as wal_file:
+
+            index = 0
+            entry_num = 0
+            while True:
+                header = wal_file.read(header_size)
+                if not header:
+                    break  # fin del archivo
+                entry_num += 1
+
+                if len(header) < header_size:
+                    logging.warning("Truncating incomplete WAL entry %d at offset %d", entry_num, index)
+                    truncated = True
+                    break
+
+                type_byte = header[0]
+                # si no es un dict, hay algo mal, truncamos el WAL
+                if type_byte != tlv.TYPE_REPRESENTATIONS["DICT"]:
+                    logging.warning("Truncating corrupt WAL entry %d (unexpected type %d at offset %d)", entry_num, type_byte, index)
+                    truncated = True
+                    break
+                length = int.from_bytes(header[1:header_size], "big")
+                end = index + header_size + length
+                # si el final del entry es mayor que el tamaño total, truncamos el WAL
+                data = wal_file.read(length)
+                if len(data) < length:
+                    logging.warning("Truncating incomplete WAL entry %d at offset %d", entry_num, index)
+                    truncated = True
+                    break
+
                 try:
-                    record = json.loads(line)
+                    # extraemos el dict del WAL y lo deserializamos
+                    record = tlv.deserialize_dict(data)
                     client_id = record["client_id"]
                     batch_id = record["batch_id"]
                     delta = record["delta"]
-                    snapshot_lsn = record["lsn"]
-                except (json.JSONDecodeError, KeyError, TypeError) as err:
-                    logging.warning("Skipping corrupt WAL line %d: %s", line_number, err)
-                    continue
+                    record_lsn = record["lsn"]
+                except (ValueError, KeyError, TypeError, IndexError) as err:
+                    # si hay un error al deserializar, truncamos el WAL y salimos
+                    logging.warning("Truncating corrupt WAL entry %d at offset %d: %s", entry_num, index, err)
+                    truncated = True
+                    break
 
-                if snapshot_lsn <= self._lsn:
+                # avanzamos el índice al final del entry y actualizamos el offset válido
+                index = end
+                valid_offset = end
+
+                if record_lsn <= self._lsn:
                     continue
-                self._lsn = max(self._lsn, snapshot_lsn)
+                self._lsn = max(self._lsn, record_lsn)
                 self._processed.add((client_id, batch_id))
                 self._entries_since_snapshot += 1
                 deltas.append(delta)
+
+        if truncated:
+            with open(self._wal_path, "r+b") as wal_file:
+                wal_file.truncate(valid_offset)
+                wal_file.flush()
+                os.fsync(wal_file.fileno())
 
         return deltas
 

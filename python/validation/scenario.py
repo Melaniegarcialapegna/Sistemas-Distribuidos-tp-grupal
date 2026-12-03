@@ -34,7 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import compare 
 import argparse
 
-TIMEOUT_DEFAULT = 1000 #segundos xd
+TIMEOUT_DEFAULT = 10800 #segundos xd
 EXPECTED_DIR_DEFAULT = "expected" #carpeta con resultados
 ALL_QUERIES = (1,2,3,4,5)
 

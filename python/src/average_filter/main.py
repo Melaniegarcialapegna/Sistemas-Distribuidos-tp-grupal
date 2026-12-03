@@ -25,6 +25,7 @@ class AverageFilterWorker(BaseWorker):
         self.result_query_id = Query.Q5
         self.clients_average = {} #{client_id : average}
         self.barriers = {}
+        self._batch_rows = {}  # {client_id: [(url, length)]} filas del batch de entrada que se esta procesando
         self.state_manager = StateManager(os.path.join(state_dir, "average_filter_state"), snapshot_every)
 
         self._create_client_output_exchange(RESULTS_EXCHANGE, "result_dispatcher", RESULT_DISPATCHERS)
@@ -53,6 +54,7 @@ class AverageFilterWorker(BaseWorker):
             sequence_aware=True,
             on_disconnect=self.visit_disconnect,
             on_batch_end=self._on_recent_batch_end,
+            on_batch_start=self._on_recent_batch_start,
         )
 
         exchange_coordinator = ExchangeEofCoordinator(
@@ -156,16 +158,22 @@ class AverageFilterWorker(BaseWorker):
         if self.state_manager.should_snapshot():
             self.state_manager.create_snapshot(self._serialize_state)
 
+    def _on_recent_batch_start(self, client_id):
+        self._batch_rows[client_id] = []
+
     def _on_recent_data(self, client_id, payload):
         url, lenght = payload
-        if client_id not in self.clients_average:
-            self.store.append(client_id, url, lenght)
-        else:
-            self._emit_if_above_average(client_id, url, lenght)
+        self._batch_rows.setdefault(client_id, []).append((url, lenght))
 
     def _on_recent_batch_end(self, client_id):
+        # Todo lo que sale de este batch de entrada sale en UN batch de salida con id = seq de entrada:
+        # procesar dos veces el mismo seq (reentrega) produce exactamente el mismo mensaje y la misma clave.
+        seq = self.recent.current_batch_id
+        rows = self._batch_rows.pop(client_id, [])
         if client_id in self.clients_average:
-            self._flush_pending(client_id)
+            self._emit_batch(client_id, seq, rows)
+        else:
+            self.store.append_batch(client_id, seq, rows)
 
     def _on_recent_barrier(self, client_id, total_batches=None):
         self._barrier_reached(client_id)
@@ -183,6 +191,7 @@ class AverageFilterWorker(BaseWorker):
     def cleanup_client(self, client_id):
         self.clients_average.pop(client_id, None)
         self.barriers.pop(client_id, None)
+        self._batch_rows.pop(client_id, None)
         self.store.delete(client_id)
         self.recent.coordinator.on_disconnect(client_id)
         self.totals.coordinator.on_disconnect(client_id)
@@ -193,7 +202,7 @@ class AverageFilterWorker(BaseWorker):
         
     #Helpers
 
-    def _set_average(self, client_id, average, batch_id):
+    def _set_average(self, client_id, average, batch_id="average"):
         self.clients_average[client_id] = average
         self._persist_state(
             client_id,
@@ -201,19 +210,32 @@ class AverageFilterWorker(BaseWorker):
             {"op": "set_average", "client_id": client_id, "average": average},
         )
         logging.info(f"Client {client_id}: average={average}")
-        for url, lenght in self.store.read_all(client_id):
-            self._emit_if_above_average(client_id, url, lenght)
-        self._flush_pending(client_id)
+        for seq, rows in self.store.read_batches(client_id):
+            self._emit_batch(client_id, seq, rows)  # cada seq sale como su propio batch, ya enviado
         self.store.delete(client_id)
 
-    def _emit_if_above_average(self, client_id, url, lenght):
+    def _emit_batch(self, client_id, seq, rows):
+        """
+        Un batch de entrada -> como mucho UN batch de salida, con id = seq y las filas en el orden de entrada.
+        Es deterministico: no depende de cuando se proceso ni de lo que se proceso antes, asi que una reentrega
+        genera la misma clave (b:5:replica:seq) y el gateway la descarta.
+        """
         average = self.clients_average[client_id]
-        if lenght > average:
-            self.emit_by_client(
-                client_id,
-                RESULTS_EXCHANGE,
-                [self.result_query_id, str(self.replica_id), url, lenght],
-            )
+        above = [(url, length) for url, length in rows if length > average]
+        if not above:
+            return
+        owner_rk = self._client_routing_key(client_id, RESULTS_EXCHANGE)
+        self._current_batch_id = seq  # con esto emit() no corta batches por su cuenta
+        try:
+            for url, length in above:
+                self.emit(client_id, RESULTS_EXCHANGE,
+                          [self.result_query_id, str(self.replica_id), url, length], routing_keys=[owner_rk])
+            self.flush_batch(client_id, RESULTS_EXCHANGE, routing_keys=[owner_rk])
+        except Exception:
+            self.outgoing_batches.pop(client_id, None)
+            raise
+        finally:
+            self._current_batch_id = None
 
     def _barrier_reached(self, client_id):
         logging.info(f"Client {client_id}: barrier reached")

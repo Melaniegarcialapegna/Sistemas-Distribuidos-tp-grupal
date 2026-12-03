@@ -50,7 +50,7 @@ class TokenizerWorker(BaseWorker):
         else:
             self.emit(client_id,self.q5_recent_queue,[url,length]) 
         if filtered_abstract:
-            self.emit(client_id, self.repeated_filter_output_queue, [filtered_abstract, in_language, article_id])
+            self.emit(client_id, self.repeated_filter_output_queue, [filtered_abstract, in_language])
 
     def _extract_non_stopwords_from_abstract(self, abstract):
         if not isinstance(abstract, str):

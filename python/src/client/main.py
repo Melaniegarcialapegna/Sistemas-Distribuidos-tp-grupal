@@ -61,26 +61,43 @@ class Client:
         else:
             sys.exit(0)
 
+    def _get_socket(self):
+        with self.reconnect_lock:
+            return self.server_socket
+
     def connect_and_handshake(self, server_host, server_port):
-        
         while not self.closed:
-            # si llega a fallar por alguna razon, reconectamos limpiando el socket directamente
-            # esto previene casos donde el gateway cae durante el handshake y el socket queda en un estado inconsistente
-            self.server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            # Creamos y validamos el socket en una variable local antes de asignarlo a
+            # self.server_socket para que el otro hilo no opere sobre un socket a medio conectar.
+            new_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             try:
-                self.server_socket.connect((server_host, server_port))
+                new_sock.connect((server_host, server_port))
                 logging.info("¡Conectado exitosamente al Gateway!")
-                self.perform_handshake()
+                self.perform_handshake(new_sock)
+                if self.closed:
+                    new_sock.close()
+                    break
+                self.server_socket = new_sock
                 break
             except (socket.error, EOFError):
-                self.server_socket.close()
+                try:
+                    new_sock.close()
+                except Exception:
+                    pass
                 if self.closed:
                     break
                 logging.info("Esperando a que el Gateway esté disponible...")
                 time.sleep(1)
+            except Exception:
+                try:
+                    new_sock.close()
+                except Exception:
+                    pass
+                raise
 
-    def perform_handshake(self):
-        handshake_performer = ClientHandshakePerformer(self.server_socket)
+    def perform_handshake(self, sock=None):
+        target_sock = sock or self.server_socket
+        handshake_performer = ClientHandshakePerformer(target_sock)
         if self.client_id is not None:
             handshake_performer.reconnect_handshake(self.client_id)
         else:
@@ -149,7 +166,7 @@ class Client:
             del parquet
 
         logging.info(f"Se enviaron {rows_sent} filas de artículos en total.")
-        if not self.closed and self.server_socket:
+        if not self.closed:
             self._send_with_ack(message_protocol.external.MsgType.END_OF_RECORDS)
 
     def _drain_ack_channel(self):
@@ -160,8 +177,10 @@ class Client:
 
     def _send_with_ack(self, msg_type, *args):
         while not self.closed:
+            sock = self._get_socket()
+            if sock is None:
+                return
             try:
-                sock = self.server_socket
                 self._drain_ack_channel()  # Limpiar cualquier ACK pendiente o avisos de error antes de enviar
                 message_protocol.external.send_msg(sock, msg_type, *args)
                 if self._wait_for_ack():
@@ -178,7 +197,10 @@ class Client:
         rows_per_query = {}
         try:
             while not self.closed:
-                msg_type, payload = self.recv_msg()
+                msg = self.recv_msg()
+                if msg is None:
+                    return
+                msg_type, payload = msg
 
                 if msg_type == external.MsgType.QUERY_RESULT_BATCH:
                     query_id, rows = payload
@@ -197,12 +219,15 @@ class Client:
 
     def recv_msg(self):
         while not self.closed:
+            sock = self._get_socket()
+            if sock is None:
+                return None
             try:
-                sock = self.server_socket
                 return message_protocol.external.recv_msg(sock)
             except (socket.error, EOFError):
                 logging.warning("Falla al recibir datos del Gateway, intentando reconectar...")
                 self.reconnect(sock)
+        return None
 
 
     #Helpers

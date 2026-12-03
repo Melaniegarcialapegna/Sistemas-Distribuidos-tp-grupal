@@ -28,11 +28,11 @@ class UniqueWordsFilterWorker(BaseWorker):
     def process_data(self, client_id, message):
         # Base worker llama a este metodo sobre cada elemento recibido dentro del batch
         # message: [abstract_words_list, in_language]
-        abstract_words_list, in_language, article_id = message
+        abstract_words_list, in_language = message
         if not abstract_words_list:
             return
         single_words = set(abstract_words_list)
-        self.emit(client_id, self.q3_4_output_queue_name, [list(single_words), in_language, article_id])
+        self.emit(client_id, self.q3_4_output_queue_name, [list(single_words), in_language])
 
 def main():
     logging.basicConfig(level=logging.INFO)

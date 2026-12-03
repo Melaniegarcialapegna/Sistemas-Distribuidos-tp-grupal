@@ -165,7 +165,7 @@ class AverageFilterWorker(BaseWorker):
 
     def _on_recent_batch_end(self, client_id):
         if client_id in self.clients_average:
-            self._flush_all(client_id)
+            self._flush_pending(client_id)
 
     def _on_recent_barrier(self, client_id, total_batches=None):
         self._barrier_reached(client_id)
@@ -203,7 +203,7 @@ class AverageFilterWorker(BaseWorker):
         logging.info(f"Client {client_id}: average={average}")
         for url, lenght in self.store.read_all(client_id):
             self._emit_if_above_average(client_id, url, lenght)
-        self._flush_all(client_id)
+        self._flush_pending(client_id)
         self.store.delete(client_id)
 
     def _emit_if_above_average(self, client_id, url, lenght):

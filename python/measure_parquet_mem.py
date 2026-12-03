@@ -12,8 +12,6 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "src"
 
 from common.message_protocol import external
 
-USABLE_COLUMNS = external.USABLE_COLUMNS
-
 
 def read_mem_mb():
     """
@@ -95,20 +93,18 @@ def _run_parquet_work(input_dir, batch_size, prefix=""):
     rows_total = 0
     for parquet_file in parquet_files:
         parquet = ParquetFile(parquet_file)
-        for batch in parquet.iter_batches(batch_size=batch_size, columns=USABLE_COLUMNS, use_threads=False):
-            # Extracción por columna evitando armar dicts por cada fila
-            cols = []
-            for col_name in USABLE_COLUMNS:
-                col_vals = batch.column(col_name).to_pylist()
-                if col_name == "in_language":
-                    col_vals = [v.get("identifier", "") if isinstance(v, dict) else v for v in col_vals]
-                elif col_name == "image":
-                    col_vals = [v.get("content_url", "") if isinstance(v, dict) else v for v in col_vals]
-                cols.append(col_vals)
-
-            raw_msg = external.serialize_article_record_batch(zip(*cols))
+        for batch in parquet.iter_batches(batch_size=batch_size, use_threads=False):
+            batch_data = batch.to_pylist()
+            for record in batch_data:
+                lang = record.get("in_language")
+                if isinstance(lang, dict):
+                    record["in_language"] = lang.get("identifier", "")
+                image = record.get("image")
+                if isinstance(image, dict):
+                    record["image"] = image.get("content_url", "")
+            raw_msg = external.serialize_article_records(batch_data)
             rows_total += batch.num_rows
-            del raw_msg, cols
+            del raw_msg, batch_data
         del parquet
         # Libera al SO los buffers que el memory pool de Arrow marcó como no usados
         pa.default_memory_pool().release_unused()

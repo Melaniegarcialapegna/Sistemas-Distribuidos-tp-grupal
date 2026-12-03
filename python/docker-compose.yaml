@@ -1513,7 +1513,7 @@ services:
     - INITIAL_GRACE_PERIOD=5.0
     - REVIVE_GRACE_PERIOD=5.0
     - ELECTION_TIMEOUT=2.0
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
     - HEARTBEAT_UDP_PORT=9000
     - WATCHDOG_EXCHANGE_NAME=watchdog_exchange
     - WATCHLIST=gateway,result_dispatcher_0,result_dispatcher_1,result_dispatcher_2,article_splitter_0,article_splitter_1,article_splitter_2,year_filter_0,year_filter_1,year_filter_2,language_filter_0,language_filter_1,language_filter_2,biography_filter_0,biography_filter_1,biography_filter_2,image_downloader_0,image_downloader_1,image_downloader_2,tokenizer_0,tokenizer_1,tokenizer_2,unique_words_filter_0,unique_words_filter_1,unique_words_filter_2,hasher_0,hasher_1,hasher_2,word_counter_0,word_counter_1,word_counter_2,join_top_20_0,join_top_20_1,join_top_20_2,sum_hasher_0,sum_hasher_1,sum_hasher_2,sum_0,sum_1,sum_2,sum_join_0,sum_join_1,sum_join_2,average_filter_0,average_filter_1,average_filter_2
@@ -1541,7 +1541,7 @@ services:
     - INITIAL_GRACE_PERIOD=5.0
     - REVIVE_GRACE_PERIOD=5.0
     - ELECTION_TIMEOUT=2.0
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
     - HEARTBEAT_UDP_PORT=9000
     - WATCHDOG_EXCHANGE_NAME=watchdog_exchange
     - WATCHLIST=gateway,result_dispatcher_0,result_dispatcher_1,result_dispatcher_2,article_splitter_0,article_splitter_1,article_splitter_2,year_filter_0,year_filter_1,year_filter_2,language_filter_0,language_filter_1,language_filter_2,biography_filter_0,biography_filter_1,biography_filter_2,image_downloader_0,image_downloader_1,image_downloader_2,tokenizer_0,tokenizer_1,tokenizer_2,unique_words_filter_0,unique_words_filter_1,unique_words_filter_2,hasher_0,hasher_1,hasher_2,word_counter_0,word_counter_1,word_counter_2,join_top_20_0,join_top_20_1,join_top_20_2,sum_hasher_0,sum_hasher_1,sum_hasher_2,sum_0,sum_1,sum_2,sum_join_0,sum_join_1,sum_join_2,average_filter_0,average_filter_1,average_filter_2
@@ -1569,7 +1569,7 @@ services:
     - INITIAL_GRACE_PERIOD=5.0
     - REVIVE_GRACE_PERIOD=5.0
     - ELECTION_TIMEOUT=2.0
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
     - HEARTBEAT_UDP_PORT=9000
     - WATCHDOG_EXCHANGE_NAME=watchdog_exchange
     - WATCHLIST=gateway,result_dispatcher_0,result_dispatcher_1,result_dispatcher_2,article_splitter_0,article_splitter_1,article_splitter_2,year_filter_0,year_filter_1,year_filter_2,language_filter_0,language_filter_1,language_filter_2,biography_filter_0,biography_filter_1,biography_filter_2,image_downloader_0,image_downloader_1,image_downloader_2,tokenizer_0,tokenizer_1,tokenizer_2,unique_words_filter_0,unique_words_filter_1,unique_words_filter_2,hasher_0,hasher_1,hasher_2,word_counter_0,word_counter_1,word_counter_2,join_top_20_0,join_top_20_1,join_top_20_2,sum_hasher_0,sum_hasher_1,sum_hasher_2,sum_0,sum_1,sum_2,sum_join_0,sum_join_1,sum_join_2,average_filter_0,average_filter_1,average_filter_2
@@ -1577,6 +1577,34 @@ services:
     networks:
       default:
         ipv4_address: 172.28.1.12
+
+  watchdog_3:
+    build:
+      context: ./src/
+      dockerfile: watchdog/Dockerfile
+    container_name: watchdog_3
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    volumes:
+    - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+    - RABBITMQ_HOST=rabbitmq
+    - REPLICA_ID=3
+    - TOTAL_WATCHDOGS=4
+    - HEARTBEAT_INTERVAL=1.0
+    - HEARTBEAT_TIMEOUT=5.0
+    - INITIAL_GRACE_PERIOD=5.0
+    - REVIVE_GRACE_PERIOD=5.0
+    - ELECTION_TIMEOUT=2.0
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_UDP_PORT=9000
+    - WATCHDOG_EXCHANGE_NAME=watchdog_exchange
+    - WATCHLIST=gateway,result_dispatcher_0,result_dispatcher_1,article_splitter_0,article_splitter_1,year_filter_0,year_filter_1,language_filter_0,language_filter_1,biography_filter_0,biography_filter_1,image_downloader_0,image_downloader_1,tokenizer_0,tokenizer_1,unique_words_filter_0,unique_words_filter_1,hasher_0,hasher_1,word_counter_0,word_counter_1,join_top_20_0,join_top_20_1,sum_hasher_0,sum_hasher_1,sum_0,sum_1,sum_join_0,sum_join_1,average_filter_0,average_filter_1
+    - PYTHONUNBUFFERED=1
+    networks:
+      default:
+        ipv4_address: 172.28.1.13
 
 networks:
   default:

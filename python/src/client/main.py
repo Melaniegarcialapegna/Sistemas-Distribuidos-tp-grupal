@@ -17,7 +17,6 @@ SERVER_HOST = os.environ["SERVER_HOST"]
 SERVER_PORT = int(os.environ["SERVER_PORT"])
 OUTPUT_DIR = os.environ["OUTPUT_DIR"]
 ROW_BATCH_SIZE = int(os.environ.get("ROW_BATCH_SIZE", 1000))
-USABLE_COLUMNS = ["name", "url", "date_modified", "sections", "image", "abstract", "in_language"] 
 QUERIES_ENV = os.environ.get("QUERIES")
 if QUERIES_ENV:
     _query_map = {
@@ -136,19 +135,17 @@ class Client:
                 return
             logging.info(f"Enviando datos de artículos desde el archivo: {parquet_file}")
             parquet = ParquetFile(parquet_file)
-            for batch in parquet.iter_batches(batch_size=ROW_BATCH_SIZE, columns=USABLE_COLUMNS, use_threads=False):
+            for batch in parquet.iter_batches(batch_size=ROW_BATCH_SIZE, use_threads=False):
                 if self.closed:
                     return
-                batch_data = []
-                for r in batch.to_pylist():
-                    r = self._flatten(r)
-                    batch_data.append(r)
-
+                batch_data = batch.to_pylist()
+                for record in batch_data:
+                    self._flatten(record)
                 self._send_with_ack(
                     message_protocol.external.MsgType.ARTICLE_RECORD_BATCH,
                     batch_data,
                 )
-                rows_sent += len(batch_data)
+                rows_sent += batch.num_rows
             del parquet
 
         logging.info(f"Se enviaron {rows_sent} filas de artículos en total.")

@@ -15,7 +15,7 @@ from .middleware_handler import (
 
 logger = logging.getLogger(__name__)
 
-HEARTBEAT_TIMEOUT = int(os.environ.get("RABBITMQ_HEARTBEAT", 300))  # 5 minutos por defecto
+HEARTBEAT_TIMEOUT = int(os.environ.get("RABBITMQ_HEARTBEAT", 5))  # 5 minutos por defecto
 CONNECT_MAX_ATTEMPTS = int(os.environ.get("RABBITMQ_CONNECT_RETRIES", 10))
 CONNECT_RETRY_DELAY = float(os.environ.get("RABBITMQ_CONNECT_RETRY_DELAY", 0.5))
 PREFETCH_COUNT = int(os.environ.get("RABBITMQ_PREFETCH_COUNT", 20))
@@ -101,10 +101,21 @@ class RabbitMQHandler(MiddlewareHandler):
             time.sleep(delay)
 
     def _ensure_connected(self) -> None:
-        """Verifica que la conexión y el canal sigan abiertos; reconecta si fueron cerrados por timeout."""
-        if not self.connection or self.connection.is_closed or not self.channel or self.channel.is_closed:
-            logger.warning(f"RabbitMQ connection was closed, reconnecting to '{self.host}'...")
-            self._connect()
+        if self.connection and self.connection.is_open and self.channel and self.channel.is_open:
+            # Si ya estamos conectados y el canal está abierto, no hacemos nada
+            # ademas si somos consumidores, procesamos eventos para mantener la conexión viva
+            # asi que no tendria que hacer el process_data_events manual si estamos consumiendo
+            if self.consuming or self.queue_names or self.exchange_names:
+                return
+            try:
+                self.connection.process_data_events(time_limit=0)
+                if self.connection.is_open and self.channel.is_open:
+                    return
+            except self.PIKA_DISCONNECTION_ERRORS + (OSError,):
+                pass
+        logger.warning(f"RabbitMQ connection was closed, reconnecting to '{self.host}'...")
+        self.close()
+        self._connect()
 
     def _wrap_callback(self, callback: Callable) -> Callable:
         """

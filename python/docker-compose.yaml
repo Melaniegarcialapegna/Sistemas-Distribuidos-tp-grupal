@@ -12,15 +12,19 @@ services:
     - article_splitter_0
     - article_splitter_1
     - article_splitter_2
+    - article_splitter_3
     - year_filter_0
     - year_filter_1
     - year_filter_2
+    - year_filter_3
     - language_filter_0
     - language_filter_1
     - language_filter_2
+    - language_filter_3
     - biography_filter_0
     - biography_filter_1
     - biography_filter_2
+    - biography_filter_3
     - image_downloader_0
     - image_downloader_1
     - image_downloader_2
@@ -36,6 +40,7 @@ services:
     - word_counter_0
     - word_counter_1
     - word_counter_2
+    - word_counter_3
     - join_top_20_0
     - join_top_20_1
     - join_top_20_2
@@ -76,15 +81,19 @@ services:
     - article_splitter_0
     - article_splitter_1
     - article_splitter_2
+    - article_splitter_3
     - year_filter_0
     - year_filter_1
     - year_filter_2
+    - year_filter_3
     - language_filter_0
     - language_filter_1
     - language_filter_2
+    - language_filter_3
     - biography_filter_0
     - biography_filter_1
     - biography_filter_2
+    - biography_filter_3
     - image_downloader_0
     - image_downloader_1
     - image_downloader_2
@@ -100,6 +109,7 @@ services:
     - word_counter_0
     - word_counter_1
     - word_counter_2
+    - word_counter_3
     - join_top_20_0
     - join_top_20_1
     - join_top_20_2
@@ -116,7 +126,7 @@ services:
     - average_filter_1
     - average_filter_2
     environment:
-    - INPUT_FILE=/datasets/5
+    - INPUT_FILE=/datasets/pruebas
     - OUTPUT_DIR=/output
     - PYTHONUNBUFFERED=1
     - SERVER_HOST=gateway
@@ -126,6 +136,144 @@ services:
     volumes:
     - ./datasets:/datasets
     - ./output/client_1:/output
+
+  client_2:
+    build:
+      context: ./src/
+      dockerfile: client/Dockerfile
+    container_name: client_2
+    depends_on:
+    - gateway
+    - result_dispatcher_0
+    - result_dispatcher_1
+    - result_dispatcher_2
+    - article_splitter_0
+    - article_splitter_1
+    - article_splitter_2
+    - article_splitter_3
+    - year_filter_0
+    - year_filter_1
+    - year_filter_2
+    - year_filter_3
+    - language_filter_0
+    - language_filter_1
+    - language_filter_2
+    - language_filter_3
+    - biography_filter_0
+    - biography_filter_1
+    - biography_filter_2
+    - biography_filter_3
+    - image_downloader_0
+    - image_downloader_1
+    - image_downloader_2
+    - tokenizer_0
+    - tokenizer_1
+    - tokenizer_2
+    - unique_words_filter_0
+    - unique_words_filter_1
+    - unique_words_filter_2
+    - hasher_0
+    - hasher_1
+    - hasher_2
+    - word_counter_0
+    - word_counter_1
+    - word_counter_2
+    - word_counter_3
+    - join_top_20_0
+    - join_top_20_1
+    - join_top_20_2
+    - sum_hasher_0
+    - sum_hasher_1
+    - sum_hasher_2
+    - sum_0
+    - sum_1
+    - sum_2
+    - sum_join_0
+    - sum_join_1
+    - sum_join_2
+    - average_filter_0
+    - average_filter_1
+    - average_filter_2
+    environment:
+    - INPUT_FILE=/datasets/pruebas
+    - OUTPUT_DIR=/output
+    - PYTHONUNBUFFERED=1
+    - SERVER_HOST=gateway
+    - SERVER_PORT=5678
+    - ROW_BATCH_SIZE=1000
+    - QUERIES=1,2,3,4,5
+    volumes:
+    - ./datasets:/datasets
+    - ./output/client_2:/output
+
+  client_3:
+    build:
+      context: ./src/
+      dockerfile: client/Dockerfile
+    container_name: client_3
+    depends_on:
+    - gateway
+    - result_dispatcher_0
+    - result_dispatcher_1
+    - result_dispatcher_2
+    - article_splitter_0
+    - article_splitter_1
+    - article_splitter_2
+    - article_splitter_3
+    - year_filter_0
+    - year_filter_1
+    - year_filter_2
+    - year_filter_3
+    - language_filter_0
+    - language_filter_1
+    - language_filter_2
+    - language_filter_3
+    - biography_filter_0
+    - biography_filter_1
+    - biography_filter_2
+    - biography_filter_3
+    - image_downloader_0
+    - image_downloader_1
+    - image_downloader_2
+    - tokenizer_0
+    - tokenizer_1
+    - tokenizer_2
+    - unique_words_filter_0
+    - unique_words_filter_1
+    - unique_words_filter_2
+    - hasher_0
+    - hasher_1
+    - hasher_2
+    - word_counter_0
+    - word_counter_1
+    - word_counter_2
+    - word_counter_3
+    - join_top_20_0
+    - join_top_20_1
+    - join_top_20_2
+    - sum_hasher_0
+    - sum_hasher_1
+    - sum_hasher_2
+    - sum_0
+    - sum_1
+    - sum_2
+    - sum_join_0
+    - sum_join_1
+    - sum_join_2
+    - average_filter_0
+    - average_filter_1
+    - average_filter_2
+    environment:
+    - INPUT_FILE=/datasets/pruebas
+    - OUTPUT_DIR=/output
+    - PYTHONUNBUFFERED=1
+    - SERVER_HOST=gateway
+    - SERVER_PORT=5678
+    - ROW_BATCH_SIZE=1000
+    - QUERIES=1,2,3,4,5
+    volumes:
+    - ./datasets:/datasets
+    - ./output/client_3:/output
 
   gateway:
     build:
@@ -139,8 +287,8 @@ services:
     - ./state/gateway:/data/state/gateway
     environment:
     - SERVICE_NAME=gateway
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - RABBITMQ_HOST=172.28.1.2
     - OUTPUT_QUEUE=input_queue
     - PYTHONUNBUFFERED=1
@@ -189,8 +337,8 @@ services:
     - ./state/result_dispatcher_0:/data/state/result_dispatcher_0
     environment:
     - SERVICE_NAME=result_dispatcher_0
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - REPLICA_ID=0
     - RABBITMQ_HOST=172.28.1.2
     - CLIENT_RESPONSES_QUEUE=client_responses_queue
@@ -200,9 +348,9 @@ services:
     - SNAPSHOT_EVERY=1000
     - STATE_DIR=/data/state
     - PYTHONUNBUFFERED=1
-    - Q1_EOF_EXPECTED=3
+    - Q1_EOF_EXPECTED=4
     - Q2_EOF_EXPECTED=3
-    - Q3_EOF_EXPECTED=3
+    - Q3_EOF_EXPECTED=4
     - Q4_EOF_EXPECTED=3
     - Q5_EOF_EXPECTED=3
 
@@ -218,8 +366,8 @@ services:
     - ./state/result_dispatcher_1:/data/state/result_dispatcher_1
     environment:
     - SERVICE_NAME=result_dispatcher_1
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - REPLICA_ID=1
     - RABBITMQ_HOST=172.28.1.2
     - CLIENT_RESPONSES_QUEUE=client_responses_queue
@@ -229,9 +377,9 @@ services:
     - SNAPSHOT_EVERY=1000
     - STATE_DIR=/data/state
     - PYTHONUNBUFFERED=1
-    - Q1_EOF_EXPECTED=3
+    - Q1_EOF_EXPECTED=4
     - Q2_EOF_EXPECTED=3
-    - Q3_EOF_EXPECTED=3
+    - Q3_EOF_EXPECTED=4
     - Q4_EOF_EXPECTED=3
     - Q5_EOF_EXPECTED=3
 
@@ -247,8 +395,8 @@ services:
     - ./state/result_dispatcher_2:/data/state/result_dispatcher_2
     environment:
     - SERVICE_NAME=result_dispatcher_2
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - REPLICA_ID=2
     - RABBITMQ_HOST=172.28.1.2
     - CLIENT_RESPONSES_QUEUE=client_responses_queue
@@ -258,9 +406,9 @@ services:
     - SNAPSHOT_EVERY=1000
     - STATE_DIR=/data/state
     - PYTHONUNBUFFERED=1
-    - Q1_EOF_EXPECTED=3
+    - Q1_EOF_EXPECTED=4
     - Q2_EOF_EXPECTED=3
-    - Q3_EOF_EXPECTED=3
+    - Q3_EOF_EXPECTED=4
     - Q4_EOF_EXPECTED=3
     - Q5_EOF_EXPECTED=3
 
@@ -274,8 +422,8 @@ services:
         condition: service_healthy
     environment:
     - SERVICE_NAME=article_splitter_0
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=0
     - INPUT_QUEUE_NAME=raw_articles_queue
@@ -297,8 +445,8 @@ services:
         condition: service_healthy
     environment:
     - SERVICE_NAME=article_splitter_1
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=1
     - INPUT_QUEUE_NAME=raw_articles_queue
@@ -320,10 +468,33 @@ services:
         condition: service_healthy
     environment:
     - SERVICE_NAME=article_splitter_2
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=2
+    - INPUT_QUEUE_NAME=raw_articles_queue
+    - YEAR_OUTPUT_QUEUE_NAME=year_filter_queue
+    - TOKENIZER_OUTPUT_QUEUE_NAME=tokenizer_queue
+    - CONTROL_EXCHANGE_NAME=article_splitter_control
+    - CONTROL_ROUTING_KEY=
+    - RABBITMQ_HOST=172.28.1.2
+    - PREVIOUS_STAGE_REPLICAS=1
+    - PYTHONUNBUFFERED=1
+
+  article_splitter_3:
+    build:
+      context: ./src/
+      dockerfile: article_splitter/Dockerfile
+    container_name: article_splitter_3
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    environment:
+    - SERVICE_NAME=article_splitter_3
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
+    - BATCH_SIZE=100
+    - REPLICA_ID=3
     - INPUT_QUEUE_NAME=raw_articles_queue
     - YEAR_OUTPUT_QUEUE_NAME=year_filter_queue
     - TOKENIZER_OUTPUT_QUEUE_NAME=tokenizer_queue
@@ -345,27 +516,31 @@ services:
         condition: service_started
       article_splitter_2:
         condition: service_started
+      article_splitter_3:
+        condition: service_started
       language_filter_0:
         condition: service_started
       language_filter_1:
         condition: service_started
       language_filter_2:
         condition: service_started
+      language_filter_3:
+        condition: service_started
     environment:
     - SERVICE_NAME=year_filter_0
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=0
     - INPUT_QUEUE_NAME=year_filter_queue
     - Q1_OUTPUT_EXCHANGE_NAME=article_language_exchange
     - Q1_OUTPUT_ROUTING_KEY_PREFIX=article_language
-    - Q1_NEXT_STAGE_REPLICAS=3
+    - Q1_NEXT_STAGE_REPLICAS=4
     - Q2_OUTPUT_QUEUE_NAME=article_sections_queue
     - CONTROL_EXCHANGE_NAME=year_filter_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=172.28.1.2
-    - PREVIOUS_STAGE_REPLICAS=3
+    - PREVIOUS_STAGE_REPLICAS=4
     - PYTHONUNBUFFERED=1
 
   year_filter_1:
@@ -380,27 +555,31 @@ services:
         condition: service_started
       article_splitter_2:
         condition: service_started
+      article_splitter_3:
+        condition: service_started
       language_filter_0:
         condition: service_started
       language_filter_1:
         condition: service_started
       language_filter_2:
         condition: service_started
+      language_filter_3:
+        condition: service_started
     environment:
     - SERVICE_NAME=year_filter_1
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=1
     - INPUT_QUEUE_NAME=year_filter_queue
     - Q1_OUTPUT_EXCHANGE_NAME=article_language_exchange
     - Q1_OUTPUT_ROUTING_KEY_PREFIX=article_language
-    - Q1_NEXT_STAGE_REPLICAS=3
+    - Q1_NEXT_STAGE_REPLICAS=4
     - Q2_OUTPUT_QUEUE_NAME=article_sections_queue
     - CONTROL_EXCHANGE_NAME=year_filter_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=172.28.1.2
-    - PREVIOUS_STAGE_REPLICAS=3
+    - PREVIOUS_STAGE_REPLICAS=4
     - PYTHONUNBUFFERED=1
 
   year_filter_2:
@@ -415,27 +594,70 @@ services:
         condition: service_started
       article_splitter_2:
         condition: service_started
+      article_splitter_3:
+        condition: service_started
       language_filter_0:
         condition: service_started
       language_filter_1:
         condition: service_started
       language_filter_2:
         condition: service_started
+      language_filter_3:
+        condition: service_started
     environment:
     - SERVICE_NAME=year_filter_2
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=2
     - INPUT_QUEUE_NAME=year_filter_queue
     - Q1_OUTPUT_EXCHANGE_NAME=article_language_exchange
     - Q1_OUTPUT_ROUTING_KEY_PREFIX=article_language
-    - Q1_NEXT_STAGE_REPLICAS=3
+    - Q1_NEXT_STAGE_REPLICAS=4
     - Q2_OUTPUT_QUEUE_NAME=article_sections_queue
     - CONTROL_EXCHANGE_NAME=year_filter_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=172.28.1.2
-    - PREVIOUS_STAGE_REPLICAS=3
+    - PREVIOUS_STAGE_REPLICAS=4
+    - PYTHONUNBUFFERED=1
+
+  year_filter_3:
+    build:
+      context: ./src/
+      dockerfile: year_filter/Dockerfile
+    container_name: year_filter_3
+    depends_on:
+      article_splitter_0:
+        condition: service_started
+      article_splitter_1:
+        condition: service_started
+      article_splitter_2:
+        condition: service_started
+      article_splitter_3:
+        condition: service_started
+      language_filter_0:
+        condition: service_started
+      language_filter_1:
+        condition: service_started
+      language_filter_2:
+        condition: service_started
+      language_filter_3:
+        condition: service_started
+    environment:
+    - SERVICE_NAME=year_filter_3
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
+    - BATCH_SIZE=100
+    - REPLICA_ID=3
+    - INPUT_QUEUE_NAME=year_filter_queue
+    - Q1_OUTPUT_EXCHANGE_NAME=article_language_exchange
+    - Q1_OUTPUT_ROUTING_KEY_PREFIX=article_language
+    - Q1_NEXT_STAGE_REPLICAS=4
+    - Q2_OUTPUT_QUEUE_NAME=article_sections_queue
+    - CONTROL_EXCHANGE_NAME=year_filter_control
+    - CONTROL_ROUTING_KEY=
+    - RABBITMQ_HOST=172.28.1.2
+    - PREVIOUS_STAGE_REPLICAS=4
     - PYTHONUNBUFFERED=1
 
   language_filter_0:
@@ -450,8 +672,8 @@ services:
     - RESULTS_EXCHANGE_NAME=results_exchange
     - RESULT_DISPATCHERS=3
     - SERVICE_NAME=language_filter_0
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=0
     - INPUT_EXCHANGE_NAME=article_language_exchange
@@ -460,7 +682,7 @@ services:
     - CONTROL_EXCHANGE_NAME=language_filter_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=172.28.1.2
-    - PREVIOUS_STAGE_REPLICAS=3
+    - PREVIOUS_STAGE_REPLICAS=4
     - PYTHONUNBUFFERED=1
 
   language_filter_1:
@@ -475,8 +697,8 @@ services:
     - RESULTS_EXCHANGE_NAME=results_exchange
     - RESULT_DISPATCHERS=3
     - SERVICE_NAME=language_filter_1
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=1
     - INPUT_EXCHANGE_NAME=article_language_exchange
@@ -485,7 +707,7 @@ services:
     - CONTROL_EXCHANGE_NAME=language_filter_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=172.28.1.2
-    - PREVIOUS_STAGE_REPLICAS=3
+    - PREVIOUS_STAGE_REPLICAS=4
     - PYTHONUNBUFFERED=1
 
   language_filter_2:
@@ -500,8 +722,8 @@ services:
     - RESULTS_EXCHANGE_NAME=results_exchange
     - RESULT_DISPATCHERS=3
     - SERVICE_NAME=language_filter_2
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=2
     - INPUT_EXCHANGE_NAME=article_language_exchange
@@ -510,7 +732,32 @@ services:
     - CONTROL_EXCHANGE_NAME=language_filter_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=172.28.1.2
-    - PREVIOUS_STAGE_REPLICAS=3
+    - PREVIOUS_STAGE_REPLICAS=4
+    - PYTHONUNBUFFERED=1
+
+  language_filter_3:
+    build:
+      context: ./src/
+      dockerfile: language_filter/Dockerfile
+    container_name: language_filter_3
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    environment:
+    - RESULTS_EXCHANGE_NAME=results_exchange
+    - RESULT_DISPATCHERS=3
+    - SERVICE_NAME=language_filter_3
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
+    - BATCH_SIZE=100
+    - REPLICA_ID=3
+    - INPUT_EXCHANGE_NAME=article_language_exchange
+    - INPUT_ROUTING_KEY_PREFIX=article_language
+    - Q1_OUTPUT_QUEUE_NAME=results_queue
+    - CONTROL_EXCHANGE_NAME=language_filter_control
+    - CONTROL_ROUTING_KEY=
+    - RABBITMQ_HOST=172.28.1.2
+    - PREVIOUS_STAGE_REPLICAS=4
     - PYTHONUNBUFFERED=1
 
   biography_filter_0:
@@ -525,6 +772,8 @@ services:
         condition: service_started
       year_filter_2:
         condition: service_started
+      year_filter_3:
+        condition: service_started
       image_downloader_0:
         condition: service_started
       image_downloader_1:
@@ -533,8 +782,8 @@ services:
         condition: service_started
     environment:
     - SERVICE_NAME=biography_filter_0
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=0
     - INPUT_QUEUE_NAME=article_sections_queue
@@ -544,7 +793,7 @@ services:
     - CONTROL_EXCHANGE_NAME=biography_filter_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=172.28.1.2
-    - PREVIOUS_STAGE_REPLICAS=3
+    - PREVIOUS_STAGE_REPLICAS=4
     - PYTHONUNBUFFERED=1
 
   biography_filter_1:
@@ -559,6 +808,8 @@ services:
         condition: service_started
       year_filter_2:
         condition: service_started
+      year_filter_3:
+        condition: service_started
       image_downloader_0:
         condition: service_started
       image_downloader_1:
@@ -567,8 +818,8 @@ services:
         condition: service_started
     environment:
     - SERVICE_NAME=biography_filter_1
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=1
     - INPUT_QUEUE_NAME=article_sections_queue
@@ -578,7 +829,7 @@ services:
     - CONTROL_EXCHANGE_NAME=biography_filter_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=172.28.1.2
-    - PREVIOUS_STAGE_REPLICAS=3
+    - PREVIOUS_STAGE_REPLICAS=4
     - PYTHONUNBUFFERED=1
 
   biography_filter_2:
@@ -593,6 +844,8 @@ services:
         condition: service_started
       year_filter_2:
         condition: service_started
+      year_filter_3:
+        condition: service_started
       image_downloader_0:
         condition: service_started
       image_downloader_1:
@@ -601,8 +854,8 @@ services:
         condition: service_started
     environment:
     - SERVICE_NAME=biography_filter_2
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=2
     - INPUT_QUEUE_NAME=article_sections_queue
@@ -612,7 +865,43 @@ services:
     - CONTROL_EXCHANGE_NAME=biography_filter_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=172.28.1.2
-    - PREVIOUS_STAGE_REPLICAS=3
+    - PREVIOUS_STAGE_REPLICAS=4
+    - PYTHONUNBUFFERED=1
+
+  biography_filter_3:
+    build:
+      context: ./src/
+      dockerfile: biography_filter/Dockerfile
+    container_name: biography_filter_3
+    depends_on:
+      year_filter_0:
+        condition: service_started
+      year_filter_1:
+        condition: service_started
+      year_filter_2:
+        condition: service_started
+      year_filter_3:
+        condition: service_started
+      image_downloader_0:
+        condition: service_started
+      image_downloader_1:
+        condition: service_started
+      image_downloader_2:
+        condition: service_started
+    environment:
+    - SERVICE_NAME=biography_filter_3
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
+    - BATCH_SIZE=100
+    - REPLICA_ID=3
+    - INPUT_QUEUE_NAME=article_sections_queue
+    - Q2_OUTPUT_EXCHANGE_NAME=image_exchange
+    - Q2_OUTPUT_ROUTING_KEY_PREFIX=image
+    - Q2_NEXT_STAGE_REPLICAS=3
+    - CONTROL_EXCHANGE_NAME=biography_filter_control
+    - CONTROL_ROUTING_KEY=
+    - RABBITMQ_HOST=172.28.1.2
+    - PREVIOUS_STAGE_REPLICAS=4
     - PYTHONUNBUFFERED=1
 
   image_downloader_0:
@@ -627,8 +916,8 @@ services:
     - RESULTS_EXCHANGE_NAME=results_exchange
     - RESULT_DISPATCHERS=3
     - SERVICE_NAME=image_downloader_0
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=0
     - INPUT_EXCHANGE_NAME=image_exchange
@@ -637,7 +926,7 @@ services:
     - CONTROL_EXCHANGE_NAME=image_downloader_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=172.28.1.2
-    - PREVIOUS_STAGE_REPLICAS=3
+    - PREVIOUS_STAGE_REPLICAS=4
     - PYTHONUNBUFFERED=1
 
   image_downloader_1:
@@ -652,8 +941,8 @@ services:
     - RESULTS_EXCHANGE_NAME=results_exchange
     - RESULT_DISPATCHERS=3
     - SERVICE_NAME=image_downloader_1
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=1
     - INPUT_EXCHANGE_NAME=image_exchange
@@ -662,7 +951,7 @@ services:
     - CONTROL_EXCHANGE_NAME=image_downloader_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=172.28.1.2
-    - PREVIOUS_STAGE_REPLICAS=3
+    - PREVIOUS_STAGE_REPLICAS=4
     - PYTHONUNBUFFERED=1
 
   image_downloader_2:
@@ -677,8 +966,8 @@ services:
     - RESULTS_EXCHANGE_NAME=results_exchange
     - RESULT_DISPATCHERS=3
     - SERVICE_NAME=image_downloader_2
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=2
     - INPUT_EXCHANGE_NAME=image_exchange
@@ -687,7 +976,7 @@ services:
     - CONTROL_EXCHANGE_NAME=image_downloader_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=172.28.1.2
-    - PREVIOUS_STAGE_REPLICAS=3
+    - PREVIOUS_STAGE_REPLICAS=4
     - PYTHONUNBUFFERED=1
 
   tokenizer_0:
@@ -704,10 +993,12 @@ services:
         condition: service_started
       article_splitter_2:
         condition: service_started
+      article_splitter_3:
+        condition: service_started
     environment:
     - SERVICE_NAME=tokenizer_0
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=0
     - INPUT_QUEUE_NAME=tokenizer_queue
@@ -717,7 +1008,7 @@ services:
     - CONTROL_EXCHANGE_NAME=tokenizer_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=172.28.1.2
-    - PREVIOUS_STAGE_REPLICAS=3
+    - PREVIOUS_STAGE_REPLICAS=4
     - PYTHONUNBUFFERED=1
 
   tokenizer_1:
@@ -734,10 +1025,12 @@ services:
         condition: service_started
       article_splitter_2:
         condition: service_started
+      article_splitter_3:
+        condition: service_started
     environment:
     - SERVICE_NAME=tokenizer_1
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=1
     - INPUT_QUEUE_NAME=tokenizer_queue
@@ -747,7 +1040,7 @@ services:
     - CONTROL_EXCHANGE_NAME=tokenizer_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=172.28.1.2
-    - PREVIOUS_STAGE_REPLICAS=3
+    - PREVIOUS_STAGE_REPLICAS=4
     - PYTHONUNBUFFERED=1
 
   tokenizer_2:
@@ -764,10 +1057,12 @@ services:
         condition: service_started
       article_splitter_2:
         condition: service_started
+      article_splitter_3:
+        condition: service_started
     environment:
     - SERVICE_NAME=tokenizer_2
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=2
     - INPUT_QUEUE_NAME=tokenizer_queue
@@ -777,7 +1072,7 @@ services:
     - CONTROL_EXCHANGE_NAME=tokenizer_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=172.28.1.2
-    - PREVIOUS_STAGE_REPLICAS=3
+    - PREVIOUS_STAGE_REPLICAS=4
     - PYTHONUNBUFFERED=1
 
   unique_words_filter_0:
@@ -791,8 +1086,8 @@ services:
     - tokenizer_2
     environment:
     - SERVICE_NAME=unique_words_filter_0
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=0
     - INPUT_QUEUE_NAME=words_without_stopwords_queue
@@ -814,8 +1109,8 @@ services:
     - tokenizer_2
     environment:
     - SERVICE_NAME=unique_words_filter_1
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=1
     - INPUT_QUEUE_NAME=words_without_stopwords_queue
@@ -837,8 +1132,8 @@ services:
     - tokenizer_2
     environment:
     - SERVICE_NAME=unique_words_filter_2
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=2
     - INPUT_QUEUE_NAME=words_without_stopwords_queue
@@ -860,8 +1155,8 @@ services:
     - unique_words_filter_2
     environment:
     - SERVICE_NAME=hasher_0
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=0
     - INPUT_QUEUE_NAME=unique_words_queue
@@ -871,7 +1166,7 @@ services:
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=172.28.1.2
     - PREVIOUS_STAGE_REPLICAS=3
-    - NEXT_STAGE_REPLICAS=3
+    - NEXT_STAGE_REPLICAS=4
     - STATE_DIR=/data/state/worker_0
     - SNAPSHOT_EVERY=1000
     - PYTHONUNBUFFERED=1
@@ -889,8 +1184,8 @@ services:
     - unique_words_filter_2
     environment:
     - SERVICE_NAME=hasher_1
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=1
     - INPUT_QUEUE_NAME=unique_words_queue
@@ -900,7 +1195,7 @@ services:
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=172.28.1.2
     - PREVIOUS_STAGE_REPLICAS=3
-    - NEXT_STAGE_REPLICAS=3
+    - NEXT_STAGE_REPLICAS=4
     - STATE_DIR=/data/state/worker_1
     - SNAPSHOT_EVERY=1000
     - PYTHONUNBUFFERED=1
@@ -918,8 +1213,8 @@ services:
     - unique_words_filter_2
     environment:
     - SERVICE_NAME=hasher_2
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=2
     - INPUT_QUEUE_NAME=unique_words_queue
@@ -929,7 +1224,7 @@ services:
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=172.28.1.2
     - PREVIOUS_STAGE_REPLICAS=3
-    - NEXT_STAGE_REPLICAS=3
+    - NEXT_STAGE_REPLICAS=4
     - STATE_DIR=/data/state/worker_2
     - SNAPSHOT_EVERY=1000
     - PYTHONUNBUFFERED=1
@@ -949,8 +1244,8 @@ services:
     - RESULTS_EXCHANGE_NAME=results_exchange
     - RESULT_DISPATCHERS=3
     - SERVICE_NAME=word_counter_0
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=0
     - INPUT_EXCHANGE_NAME=affinity_words_exchange
@@ -982,8 +1277,8 @@ services:
     - RESULTS_EXCHANGE_NAME=results_exchange
     - RESULT_DISPATCHERS=3
     - SERVICE_NAME=word_counter_1
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=1
     - INPUT_EXCHANGE_NAME=affinity_words_exchange
@@ -1015,8 +1310,8 @@ services:
     - RESULTS_EXCHANGE_NAME=results_exchange
     - RESULT_DISPATCHERS=3
     - SERVICE_NAME=word_counter_2
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=2
     - INPUT_EXCHANGE_NAME=affinity_words_exchange
@@ -1035,6 +1330,39 @@ services:
     volumes:
     - ./state/word_counter_2:/data/state/worker_2
 
+  word_counter_3:
+    build:
+      context: ./src/
+      dockerfile: word_counter/Dockerfile
+    container_name: word_counter_3
+    depends_on:
+    - hasher_0
+    - hasher_1
+    - hasher_2
+    environment:
+    - RESULTS_EXCHANGE_NAME=results_exchange
+    - RESULT_DISPATCHERS=3
+    - SERVICE_NAME=word_counter_3
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
+    - BATCH_SIZE=100
+    - REPLICA_ID=3
+    - INPUT_EXCHANGE_NAME=affinity_words_exchange
+    - INPUT_EXCHANGE_PREFIX=affinity_words
+    - RESULTS_QUEUE_NAME=results_queue
+    - TOP_EXCHANGE_NAME=client_affinity_exchange
+    - TOP_EXCHANGE_RK_PREFIX=client_affinity
+    - CONTROL_EXCHANGE_NAME=word_counter_control
+    - CONTROL_ROUTING_KEY=
+    - RABBITMQ_HOST=172.28.1.2
+    - PREVIOUS_STAGE_REPLICAS=3
+    - NEXT_STAGE_REPLICAS=3
+    - STATE_DIR=/data/state/worker_3
+    - SNAPSHOT_EVERY=1000
+    - PYTHONUNBUFFERED=1
+    volumes:
+    - ./state/word_counter_3:/data/state/worker_3
+
   join_top_20_0:
     build:
       context: ./src/
@@ -1044,12 +1372,13 @@ services:
     - word_counter_0
     - word_counter_1
     - word_counter_2
+    - word_counter_3
     environment:
     - RESULTS_EXCHANGE_NAME=results_exchange
     - RESULT_DISPATCHERS=3
     - SERVICE_NAME=join_top_20_0
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=0
     - INPUT_EXCHANGE_NAME=client_affinity_exchange
@@ -1058,7 +1387,7 @@ services:
     - CONTROL_EXCHANGE_NAME=join_top_20_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=172.28.1.2
-    - PREVIOUS_STAGE_REPLICAS=3
+    - PREVIOUS_STAGE_REPLICAS=4
     - PYTHONUNBUFFERED=1
     volumes:
       - ./state:/data/state
@@ -1072,12 +1401,13 @@ services:
     - word_counter_0
     - word_counter_1
     - word_counter_2
+    - word_counter_3
     environment:
     - RESULTS_EXCHANGE_NAME=results_exchange
     - RESULT_DISPATCHERS=3
     - SERVICE_NAME=join_top_20_1
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=1
     - INPUT_EXCHANGE_NAME=client_affinity_exchange
@@ -1086,7 +1416,7 @@ services:
     - CONTROL_EXCHANGE_NAME=join_top_20_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=172.28.1.2
-    - PREVIOUS_STAGE_REPLICAS=3
+    - PREVIOUS_STAGE_REPLICAS=4
     - PYTHONUNBUFFERED=1
     volumes:
       - ./state:/data/state
@@ -1100,12 +1430,13 @@ services:
     - word_counter_0
     - word_counter_1
     - word_counter_2
+    - word_counter_3
     environment:
     - RESULTS_EXCHANGE_NAME=results_exchange
     - RESULT_DISPATCHERS=3
     - SERVICE_NAME=join_top_20_2
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - BATCH_SIZE=100
     - REPLICA_ID=2
     - INPUT_EXCHANGE_NAME=client_affinity_exchange
@@ -1114,7 +1445,7 @@ services:
     - CONTROL_EXCHANGE_NAME=join_top_20_control
     - CONTROL_ROUTING_KEY=
     - RABBITMQ_HOST=172.28.1.2
-    - PREVIOUS_STAGE_REPLICAS=3
+    - PREVIOUS_STAGE_REPLICAS=4
     - PYTHONUNBUFFERED=1
     volumes:
       - ./state:/data/state
@@ -1135,8 +1466,8 @@ services:
         condition: service_started
     environment:
     - SERVICE_NAME=sum_hasher_0
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - REPLICA_ID=0
     - INPUT_QUEUE_NAME=abstracts_length_queue
     - OUTPUT_EXCHANGE_NAME=affinity_articles_exchange
@@ -1165,8 +1496,8 @@ services:
         condition: service_started
     environment:
     - SERVICE_NAME=sum_hasher_1
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - REPLICA_ID=1
     - INPUT_QUEUE_NAME=abstracts_length_queue
     - OUTPUT_EXCHANGE_NAME=affinity_articles_exchange
@@ -1195,8 +1526,8 @@ services:
         condition: service_started
     environment:
     - SERVICE_NAME=sum_hasher_2
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - REPLICA_ID=2
     - INPUT_QUEUE_NAME=abstracts_length_queue
     - OUTPUT_EXCHANGE_NAME=affinity_articles_exchange
@@ -1231,8 +1562,8 @@ services:
         condition: service_started
     environment:
     - SERVICE_NAME=sum_0
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - RABBITMQ_HOST=172.28.1.2
     - REPLICA_ID=0
     - PREVIOUS_STAGE_REPLICAS=3
@@ -1267,8 +1598,8 @@ services:
         condition: service_started
     environment:
     - SERVICE_NAME=sum_1
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - RABBITMQ_HOST=172.28.1.2
     - REPLICA_ID=1
     - PREVIOUS_STAGE_REPLICAS=3
@@ -1303,8 +1634,8 @@ services:
         condition: service_started
     environment:
     - SERVICE_NAME=sum_2
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - RABBITMQ_HOST=172.28.1.2
     - REPLICA_ID=2
     - PREVIOUS_STAGE_REPLICAS=3
@@ -1333,8 +1664,8 @@ services:
         condition: service_started
     environment:
     - SERVICE_NAME=sum_join_0
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - RABBITMQ_HOST=172.28.1.2
     - REPLICA_ID=0
     - PREVIOUS_STAGE_REPLICAS=3
@@ -1362,8 +1693,8 @@ services:
         condition: service_started
     environment:
     - SERVICE_NAME=sum_join_1
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - RABBITMQ_HOST=172.28.1.2
     - REPLICA_ID=1
     - PREVIOUS_STAGE_REPLICAS=3
@@ -1391,8 +1722,8 @@ services:
         condition: service_started
     environment:
     - SERVICE_NAME=sum_join_2
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - RABBITMQ_HOST=172.28.1.2
     - REPLICA_ID=2
     - PREVIOUS_STAGE_REPLICAS=3
@@ -1416,8 +1747,8 @@ services:
     - RESULTS_EXCHANGE_NAME=results_exchange
     - RESULT_DISPATCHERS=3
     - SERVICE_NAME=average_filter_0
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - RABBITMQ_HOST=172.28.1.2
     - BATCH_SIZE=10
     - REPLICA_ID=0
@@ -1446,8 +1777,8 @@ services:
     - RESULTS_EXCHANGE_NAME=results_exchange
     - RESULT_DISPATCHERS=3
     - SERVICE_NAME=average_filter_1
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - RABBITMQ_HOST=172.28.1.2
     - BATCH_SIZE=10
     - REPLICA_ID=1
@@ -1476,8 +1807,8 @@ services:
     - RESULTS_EXCHANGE_NAME=results_exchange
     - RESULT_DISPATCHERS=3
     - SERVICE_NAME=average_filter_2
-    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000
-    - HEARTBEAT_INTERVAL=0.2
+    - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
+    - HEARTBEAT_INTERVAL=1.0
     - RABBITMQ_HOST=172.28.1.2
     - BATCH_SIZE=10
     - REPLICA_ID=2
@@ -1507,16 +1838,17 @@ services:
     environment:
     - RABBITMQ_HOST=172.28.1.2
     - REPLICA_ID=0
-    - TOTAL_WATCHDOGS=3
-    - HEARTBEAT_INTERVAL=0.2
-    - HEARTBEAT_TIMEOUT=2.0
+    - TOTAL_WATCHDOGS=4
+    - HEARTBEAT_INTERVAL=1.0
+    - HEARTBEAT_TIMEOUT=5.0
+    - HEARTBEAT_TIMEOUTS=word_counter=6.0,image_downloader=6.0
     - INITIAL_GRACE_PERIOD=5.0
     - REVIVE_GRACE_PERIOD=5.0
     - ELECTION_TIMEOUT=2.0
     - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
     - HEARTBEAT_UDP_PORT=9000
     - WATCHDOG_EXCHANGE_NAME=watchdog_exchange
-    - WATCHLIST=gateway,result_dispatcher_0,result_dispatcher_1,result_dispatcher_2,article_splitter_0,article_splitter_1,article_splitter_2,year_filter_0,year_filter_1,year_filter_2,language_filter_0,language_filter_1,language_filter_2,biography_filter_0,biography_filter_1,biography_filter_2,image_downloader_0,image_downloader_1,image_downloader_2,tokenizer_0,tokenizer_1,tokenizer_2,unique_words_filter_0,unique_words_filter_1,unique_words_filter_2,hasher_0,hasher_1,hasher_2,word_counter_0,word_counter_1,word_counter_2,join_top_20_0,join_top_20_1,join_top_20_2,sum_hasher_0,sum_hasher_1,sum_hasher_2,sum_0,sum_1,sum_2,sum_join_0,sum_join_1,sum_join_2,average_filter_0,average_filter_1,average_filter_2
+    - WATCHLIST=gateway,result_dispatcher_0,result_dispatcher_1,result_dispatcher_2,article_splitter_0,article_splitter_1,article_splitter_2,article_splitter_3,year_filter_0,year_filter_1,year_filter_2,year_filter_3,language_filter_0,language_filter_1,language_filter_2,language_filter_3,biography_filter_0,biography_filter_1,biography_filter_2,biography_filter_3,image_downloader_0,image_downloader_1,image_downloader_2,tokenizer_0,tokenizer_1,tokenizer_2,unique_words_filter_0,unique_words_filter_1,unique_words_filter_2,hasher_0,hasher_1,hasher_2,word_counter_0,word_counter_1,word_counter_2,word_counter_3,join_top_20_0,join_top_20_1,join_top_20_2,sum_hasher_0,sum_hasher_1,sum_hasher_2,sum_0,sum_1,sum_2,sum_join_0,sum_join_1,sum_join_2,average_filter_0,average_filter_1,average_filter_2
     - PYTHONUNBUFFERED=1
     networks:
       default:
@@ -1535,16 +1867,17 @@ services:
     environment:
     - RABBITMQ_HOST=172.28.1.2
     - REPLICA_ID=1
-    - TOTAL_WATCHDOGS=3
-    - HEARTBEAT_INTERVAL=0.2
-    - HEARTBEAT_TIMEOUT=2.0
+    - TOTAL_WATCHDOGS=4
+    - HEARTBEAT_INTERVAL=1.0
+    - HEARTBEAT_TIMEOUT=5.0
+    - HEARTBEAT_TIMEOUTS=word_counter=6.0,image_downloader=6.0
     - INITIAL_GRACE_PERIOD=5.0
     - REVIVE_GRACE_PERIOD=5.0
     - ELECTION_TIMEOUT=2.0
     - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
     - HEARTBEAT_UDP_PORT=9000
     - WATCHDOG_EXCHANGE_NAME=watchdog_exchange
-    - WATCHLIST=gateway,result_dispatcher_0,result_dispatcher_1,result_dispatcher_2,article_splitter_0,article_splitter_1,article_splitter_2,year_filter_0,year_filter_1,year_filter_2,language_filter_0,language_filter_1,language_filter_2,biography_filter_0,biography_filter_1,biography_filter_2,image_downloader_0,image_downloader_1,image_downloader_2,tokenizer_0,tokenizer_1,tokenizer_2,unique_words_filter_0,unique_words_filter_1,unique_words_filter_2,hasher_0,hasher_1,hasher_2,word_counter_0,word_counter_1,word_counter_2,join_top_20_0,join_top_20_1,join_top_20_2,sum_hasher_0,sum_hasher_1,sum_hasher_2,sum_0,sum_1,sum_2,sum_join_0,sum_join_1,sum_join_2,average_filter_0,average_filter_1,average_filter_2
+    - WATCHLIST=gateway,result_dispatcher_0,result_dispatcher_1,result_dispatcher_2,article_splitter_0,article_splitter_1,article_splitter_2,article_splitter_3,year_filter_0,year_filter_1,year_filter_2,year_filter_3,language_filter_0,language_filter_1,language_filter_2,language_filter_3,biography_filter_0,biography_filter_1,biography_filter_2,biography_filter_3,image_downloader_0,image_downloader_1,image_downloader_2,tokenizer_0,tokenizer_1,tokenizer_2,unique_words_filter_0,unique_words_filter_1,unique_words_filter_2,hasher_0,hasher_1,hasher_2,word_counter_0,word_counter_1,word_counter_2,word_counter_3,join_top_20_0,join_top_20_1,join_top_20_2,sum_hasher_0,sum_hasher_1,sum_hasher_2,sum_0,sum_1,sum_2,sum_join_0,sum_join_1,sum_join_2,average_filter_0,average_filter_1,average_filter_2
     - PYTHONUNBUFFERED=1
     networks:
       default:
@@ -1563,16 +1896,17 @@ services:
     environment:
     - RABBITMQ_HOST=172.28.1.2
     - REPLICA_ID=2
-    - TOTAL_WATCHDOGS=3
-    - HEARTBEAT_INTERVAL=0.2
-    - HEARTBEAT_TIMEOUT=2.0
+    - TOTAL_WATCHDOGS=4
+    - HEARTBEAT_INTERVAL=1.0
+    - HEARTBEAT_TIMEOUT=5.0
+    - HEARTBEAT_TIMEOUTS=word_counter=6.0,image_downloader=6.0
     - INITIAL_GRACE_PERIOD=5.0
     - REVIVE_GRACE_PERIOD=5.0
     - ELECTION_TIMEOUT=2.0
     - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
     - HEARTBEAT_UDP_PORT=9000
     - WATCHDOG_EXCHANGE_NAME=watchdog_exchange
-    - WATCHLIST=gateway,result_dispatcher_0,result_dispatcher_1,result_dispatcher_2,article_splitter_0,article_splitter_1,article_splitter_2,year_filter_0,year_filter_1,year_filter_2,language_filter_0,language_filter_1,language_filter_2,biography_filter_0,biography_filter_1,biography_filter_2,image_downloader_0,image_downloader_1,image_downloader_2,tokenizer_0,tokenizer_1,tokenizer_2,unique_words_filter_0,unique_words_filter_1,unique_words_filter_2,hasher_0,hasher_1,hasher_2,word_counter_0,word_counter_1,word_counter_2,join_top_20_0,join_top_20_1,join_top_20_2,sum_hasher_0,sum_hasher_1,sum_hasher_2,sum_0,sum_1,sum_2,sum_join_0,sum_join_1,sum_join_2,average_filter_0,average_filter_1,average_filter_2
+    - WATCHLIST=gateway,result_dispatcher_0,result_dispatcher_1,result_dispatcher_2,article_splitter_0,article_splitter_1,article_splitter_2,article_splitter_3,year_filter_0,year_filter_1,year_filter_2,year_filter_3,language_filter_0,language_filter_1,language_filter_2,language_filter_3,biography_filter_0,biography_filter_1,biography_filter_2,biography_filter_3,image_downloader_0,image_downloader_1,image_downloader_2,tokenizer_0,tokenizer_1,tokenizer_2,unique_words_filter_0,unique_words_filter_1,unique_words_filter_2,hasher_0,hasher_1,hasher_2,word_counter_0,word_counter_1,word_counter_2,word_counter_3,join_top_20_0,join_top_20_1,join_top_20_2,sum_hasher_0,sum_hasher_1,sum_hasher_2,sum_0,sum_1,sum_2,sum_join_0,sum_join_1,sum_join_2,average_filter_0,average_filter_1,average_filter_2
     - PYTHONUNBUFFERED=1
     networks:
       default:
@@ -1589,18 +1923,19 @@ services:
     volumes:
     - /var/run/docker.sock:/var/run/docker.sock
     environment:
-    - RABBITMQ_HOST=rabbitmq
+    - RABBITMQ_HOST=172.28.1.2
     - REPLICA_ID=3
     - TOTAL_WATCHDOGS=4
     - HEARTBEAT_INTERVAL=1.0
     - HEARTBEAT_TIMEOUT=5.0
+    - HEARTBEAT_TIMEOUTS=word_counter=6.0,image_downloader=6.0
     - INITIAL_GRACE_PERIOD=5.0
     - REVIVE_GRACE_PERIOD=5.0
     - ELECTION_TIMEOUT=2.0
     - HEARTBEAT_TARGETS=watchdog_0:9000,watchdog_1:9000,watchdog_2:9000,watchdog_3:9000
     - HEARTBEAT_UDP_PORT=9000
     - WATCHDOG_EXCHANGE_NAME=watchdog_exchange
-    - WATCHLIST=gateway,result_dispatcher_0,result_dispatcher_1,article_splitter_0,article_splitter_1,year_filter_0,year_filter_1,language_filter_0,language_filter_1,biography_filter_0,biography_filter_1,image_downloader_0,image_downloader_1,tokenizer_0,tokenizer_1,unique_words_filter_0,unique_words_filter_1,hasher_0,hasher_1,word_counter_0,word_counter_1,join_top_20_0,join_top_20_1,sum_hasher_0,sum_hasher_1,sum_0,sum_1,sum_join_0,sum_join_1,average_filter_0,average_filter_1
+    - WATCHLIST=gateway,result_dispatcher_0,result_dispatcher_1,result_dispatcher_2,article_splitter_0,article_splitter_1,article_splitter_2,article_splitter_3,year_filter_0,year_filter_1,year_filter_2,year_filter_3,language_filter_0,language_filter_1,language_filter_2,language_filter_3,biography_filter_0,biography_filter_1,biography_filter_2,biography_filter_3,image_downloader_0,image_downloader_1,image_downloader_2,tokenizer_0,tokenizer_1,tokenizer_2,unique_words_filter_0,unique_words_filter_1,unique_words_filter_2,hasher_0,hasher_1,hasher_2,word_counter_0,word_counter_1,word_counter_2,word_counter_3,join_top_20_0,join_top_20_1,join_top_20_2,sum_hasher_0,sum_hasher_1,sum_hasher_2,sum_0,sum_1,sum_2,sum_join_0,sum_join_1,sum_join_2,average_filter_0,average_filter_1,average_filter_2
     - PYTHONUNBUFFERED=1
     networks:
       default:

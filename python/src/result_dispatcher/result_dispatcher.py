@@ -78,16 +78,18 @@ class ResultDispatcher:
             )
             if seen is not None and batch_id in seen:
                 continue
-            new_q5_urls = set()
+            new_q5_urls = []  # lista (no set) para persistir en orden y sin re-hashear
             if query_id == external.Query.Q5:
                 seen_urls = self._seen_q5_urls.setdefault(client_id, set())
+                batch_urls = set()
                 filtered_rows = []
                 for row in rows:
                     url = row[0]
-                    if url in seen_urls or url in new_q5_urls:
+                    if url in seen_urls or url in batch_urls:
                         continue
                     filtered_rows.append(row)
-                    new_q5_urls.add(url)
+                    batch_urls.add(url)
+                    new_q5_urls.append(url)
                 rows = filtered_rows
                 if not rows:
                     continue
@@ -105,10 +107,11 @@ class ResultDispatcher:
                 seen.add(batch_id)
                 self._persist(client_id, f"seen:{query_id}:{batch_id}",
                               {"op": "seen", "client_id": client_id, "query_id": query_id, "batch_id": batch_id})
-            for url in new_q5_urls:
-                self._seen_q5_urls[client_id].add(url)
-                self._persist(client_id, f"seen_q5_url:{url}",
-                              {"op": "seen_q5_url", "client_id": client_id, "url": url})
+            if new_q5_urls:
+                # Todas las URLs del batch van juntas: 1 escritura + 1 fsync por batch en vez de 1 por articulo
+                self._seen_q5_urls[client_id].update(new_q5_urls)
+                self._persist(client_id, f"seen_q5:{replica_id}:{batch_id}",
+                              {"op": "seen_q5_urls", "client_id": client_id, "urls": new_q5_urls})
 
     def _on_eof(self, client_id, query_id, replica_id):
         if query_id not in self.expected_eofs:
@@ -188,7 +191,9 @@ class ResultDispatcher:
                 self._eofs.setdefault(client_id, {}).setdefault(delta["query_id"], set()).add(delta["replica_id"])
             elif op == "done":
                 self._done.setdefault(client_id, set()).add(delta["query_id"])
-            elif op == "seen_q5_url":
+            elif op == "seen_q5_urls":
+                self._seen_q5_urls.setdefault(client_id, set()).update(delta["urls"])
+            elif op == "seen_q5_url":  # formato viejo (una URL por entrada), por si queda un WAL anterior
                 self._seen_q5_urls.setdefault(client_id, set()).add(delta["url"])
 
     def _serialize(self):
@@ -197,7 +202,7 @@ class ResultDispatcher:
             "eofs": [[c, q, sorted(r)] for c, by_q in self._eofs.items() for q, r in by_q.items()],
             "done": [[c, sorted(qs)] for c, qs in self._done.items()],
             "seen": [[c, q, sorted(ids)] for (c, q), ids in self._seen.items()],
-            "seen_q5_urls": [[client_id, sorted(urls)] for client_id, urls in self._seen_q5_urls.items()],
+            "seen_q5_urls": [[client_id, list(urls)] for client_id, urls in self._seen_q5_urls.items()],
         }
 
     def _persist(self, client_id, key, delta):

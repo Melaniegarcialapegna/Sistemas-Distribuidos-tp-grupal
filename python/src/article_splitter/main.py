@@ -3,6 +3,8 @@ from common.base_worker import BaseWorker
 from common.eof_coordinator.queue_seq_eof_coordinator import QueueSeqEofCoordinator
 from common.message_protocol import external
 
+
+
 HOST = os.environ["RABBITMQ_HOST"]
 INPUT_QUEUE_NAME = os.environ["INPUT_QUEUE_NAME"]
 YEAR_OUTPUT_QUEUE_NAME = os.environ["YEAR_OUTPUT_QUEUE_NAME"]
@@ -36,7 +38,7 @@ class ArticleSplitterWorker(BaseWorker):
         self._create_queue_input_handler(INPUT_QUEUE_NAME, CONTROL_EXCHANGE_NAME,CONTROL_ROUTING_KEY, REPLICA_ID)
 
     def process_data(self, client_id, item):
-        rows = external.parse_article_records(item[0])
+        rows = external.parse_article_records(item[0], ARTICLE_COLUMNS)
         for position, row in enumerate(rows):
             article_id = f"{client_id}:{self._current_batch_id}:{position}"
             date_modified = row["date_modified"]

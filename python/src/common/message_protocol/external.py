@@ -1,5 +1,4 @@
 from asyncio import IncompleteReadError
-import os
 
 from . import external_serializer, tlv_protocol
 
@@ -46,7 +45,11 @@ def _recv_sized(socket, size):
 def _recv_empty(socket):
     return None
 
-def parse_article_records(raw_batch):
+def parse_article_records(raw_batch, wanted_columns=None):
+    """
+    Parsea un batch de registros. Si wanted_columns es None devuelve todas las columnas;
+    si no, solo esas (las demás se saltean sin decodificarlas).
+    """
     records_count, offset = _read_uint32(raw_batch, 0)
     columns_count, offset = _read_uint32(raw_batch, offset)
     columns = []
@@ -56,12 +59,22 @@ def parse_article_records(raw_batch):
             raise ValueError(f"Duplicate article record column: {column}")
         columns.append(column)
 
+    if wanted_columns is None:
+        wanted = set(columns)
+    else:
+        wanted = set(wanted_columns)
+        missing = wanted - set(columns)
+        if missing:
+            raise ValueError(f"Missing article record columns: {sorted(missing)}")
+
     records = []
     for _ in range(records_count):
         record = {}
         for column in columns:
-            value, offset = _read_sized_string(raw_batch, offset)
-            record[column] = value
+            if column in wanted:
+                record[column], offset = _read_sized_string(raw_batch, offset)
+            else:
+                offset = _skip_sized_string(raw_batch, offset)
         records.append(record)
 
     if offset != len(raw_batch):
@@ -102,13 +115,20 @@ def _read_uint32(raw_batch, offset):
         raise ValueError("Malformed article record batch: truncated integer")
     return external_serializer.deserialize_uint32(raw_batch[offset:end]), end
 
+def _skip_sized_string(raw_batch, offset):
+    size, offset = _read_uint32(raw_batch, offset)
+    end = offset + size
+    if end > len(raw_batch):
+        raise ValueError("Malformed article record batch: truncated string")
+    return end
+
 def _read_sized_string(raw_batch, offset):
     size, offset = _read_uint32(raw_batch, offset)
     end = offset + size
     if end > len(raw_batch):
         raise ValueError("Malformed article record batch: truncated string")
     try:
-        return raw_batch[offset:end].decode("utf-8"), end
+        return str(raw_batch[offset:end], "utf-8"), end      # antes: .decode("utf-8")
     except UnicodeDecodeError as error:
         raise ValueError("Malformed article record batch: invalid UTF-8") from error
 

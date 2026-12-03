@@ -1,9 +1,6 @@
 from asyncio import IncompleteReadError
-import os
 
 from . import external_serializer, tlv_protocol
-
-USABLE_COLUMNS = ["name", "url", "date_modified", "sections", "image", "abstract", "in_language"] 
 
 class MsgType:
     ACK = 1
@@ -48,23 +45,92 @@ def _recv_sized(socket, size):
 def _recv_empty(socket):
     return None
 
-def parse_article_records(raw_batch):
-    batch_data = []
-    index = 0
-    while index < len(raw_batch):
+def parse_article_records(raw_batch, wanted_columns=None):
+    """
+    Parsea un batch de registros. Si wanted_columns es None devuelve todas las columnas;
+    si no, solo esas (las demás se saltean sin decodificarlas).
+    """
+    records_count, offset = _read_uint32(raw_batch, 0)
+    columns_count, offset = _read_uint32(raw_batch, offset)
+    columns = []
+    for _ in range(columns_count):
+        column, offset = _read_sized_string(raw_batch, offset)
+        if column in columns:
+            raise ValueError(f"Duplicate article record column: {column}")
+        columns.append(column)
+
+    if wanted_columns is None:
+        wanted = set(columns)
+    else:
+        wanted = set(wanted_columns)
+        missing = wanted - set(columns)
+        if missing:
+            raise ValueError(f"Missing article record columns: {sorted(missing)}")
+
+    records = []
+    for _ in range(records_count):
         record = {}
-        for column in USABLE_COLUMNS:
-            column_size = external_serializer.deserialize_uint32(
-                raw_batch[index:index + external_serializer.UINT32_SIZE]
-            )
-            index += external_serializer.UINT32_SIZE
-            column_value = external_serializer.deserialize_string(
-                raw_batch[index:index + column_size]
-            )
-            index += column_size
-            record[column] = column_value
-        batch_data.append(record)
-    return batch_data
+        for column in columns:
+            if column in wanted:
+                record[column], offset = _read_sized_string(raw_batch, offset)
+            else:
+                offset = _skip_sized_string(raw_batch, offset)
+        records.append(record)
+
+    if offset != len(raw_batch):
+        raise ValueError("Article record batch contains trailing bytes")
+    return records
+
+def serialize_article_records(records):
+    if any(not isinstance(record, dict) for record in records):
+        raise TypeError("Each article record must be a dictionary")
+
+    columns = list(records[0]) if records else []
+    if any(not isinstance(column, str) for column in columns):
+        raise TypeError("Article record column names must be strings")
+    if any(
+        len(record) != len(columns) or any(column not in record for column in columns)
+        for record in records
+    ):
+        raise ValueError("All article records in a batch must have the same columns")
+
+    payload = bytearray(external_serializer.serialize_uint32(len(records)))
+    payload.extend(external_serializer.serialize_uint32(len(columns)))
+    for column in columns:
+        payload.extend(_serialize_sized_string(column))
+
+    for record in records:
+        for column in columns:
+            value = record[column]
+            payload.extend(_serialize_sized_string("" if value is None else str(value)))
+    return bytes(payload)
+
+def _serialize_sized_string(value):
+    encoded = value.encode("utf-8")
+    return external_serializer.serialize_uint32(len(encoded)) + encoded
+
+def _read_uint32(raw_batch, offset):
+    end = offset + external_serializer.UINT32_SIZE
+    if end > len(raw_batch):
+        raise ValueError("Malformed article record batch: truncated integer")
+    return external_serializer.deserialize_uint32(raw_batch[offset:end]), end
+
+def _skip_sized_string(raw_batch, offset):
+    size, offset = _read_uint32(raw_batch, offset)
+    end = offset + size
+    if end > len(raw_batch):
+        raise ValueError("Malformed article record batch: truncated string")
+    return end
+
+def _read_sized_string(raw_batch, offset):
+    size, offset = _read_uint32(raw_batch, offset)
+    end = offset + size
+    if end > len(raw_batch):
+        raise ValueError("Malformed article record batch: truncated string")
+    try:
+        return str(raw_batch[offset:end], "utf-8"), end      # antes: .decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError("Malformed article record batch: invalid UTF-8") from error
 
 def _recv_article_record_batch(socket):         
     size = external_serializer.deserialize_uint32(_recv_sized(socket, external_serializer.UINT32_SIZE))
@@ -85,16 +151,7 @@ def _send_end_of_records(socket):
     socket.sendall(external_serializer.serialize_uint32(MsgType.END_OF_RECORDS))
 
 def _send_article_record_batch(socket, batch_data):
-    payloads = []
-    for record in batch_data:
-        for column in USABLE_COLUMNS:
-            val = record[column]
-            if not isinstance(val, str):
-                val = str(val) if val is not None else ""
-            value = external_serializer.serialize_string(val)
-            payloads.append(external_serializer.serialize_uint32(len(value)))
-            payloads.append(value)
-    raw_payload = b"".join(payloads)
+    raw_payload = serialize_article_records(batch_data)
     header = [
         external_serializer.serialize_uint32(MsgType.ARTICLE_RECORD_BATCH),
         external_serializer.serialize_uint32(len(raw_payload)),

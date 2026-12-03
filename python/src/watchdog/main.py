@@ -47,6 +47,7 @@ class Watchdog:
         heartbeat_targets: Optional[List[Tuple[str, int]]] = None,
         heartbeat_tcp_port: int = 9000,
         log_heartbeat_intervals: bool = False,
+        service_timeouts: Optional[Any] = None,
         middleware_handler: Optional[MiddlewareHandler] = None,
         docker_client: Optional[Any] = None,
         heartbeat_sender: Optional[HeartbeatSender] = None,
@@ -54,6 +55,7 @@ class Watchdog:
         self.rabbitmq_host = rabbitmq_host
         self.heartbeat_interval = float(heartbeat_interval)
         self.heartbeat_timeout = float(heartbeat_timeout)
+        self.service_timeouts: dict[str, float] = self._parse_service_timeouts(service_timeouts)
         self.replica_id = int(replica_id)
         self.total_watchdogs = int(total_watchdogs)
         self.election_timeout = float(election_timeout)
@@ -386,13 +388,45 @@ class Watchdog:
             for higher_id in higher_nodes:
                 self._revive_if_needed(f"watchdog_{higher_id}", now)
 
+    @staticmethod
+    def _parse_service_timeouts(raw: Optional[Any]) -> dict[str, float]:
+        if not raw:
+            return {}
+        if isinstance(raw, dict):
+            return {str(k).strip(): float(v) for k, v in raw.items() if str(k).strip()}
+        parsed: dict[str, float] = {}
+        for item in str(raw).split(","):
+            item = item.strip()
+            if not item:
+                continue
+            if "=" not in item:
+                raise ValueError(f"Invalid service timeout entry '{item}', expected 'service=seconds'")
+            key, val = item.split("=", 1)
+            key = key.strip()
+            if not key:
+                raise ValueError(f"Empty service name in timeout entry '{item}'")
+            parsed[key] = float(val.strip())
+        return parsed
+
+    def _get_heartbeat_timeout(self, service: str) -> float:
+        if service in self.service_timeouts:
+            return self.service_timeouts[service]
+        best_timeout = None
+        best_len = -1
+        for prefix, timeout in self.service_timeouts.items():
+            if service.startswith(f"{prefix}_") and len(prefix) > best_len:
+                best_prefix_timeout = timeout
+                best_timeout = best_prefix_timeout
+                best_len = len(prefix)
+        return best_timeout if best_timeout is not None else self.heartbeat_timeout
+
     def _revive_if_needed(self, service: str, now: float) -> None:
         """
         Revive un watchdog de mayor ID solo si está detenido o si su heartbeat expiró.
         Evita reiniciar contenedores que aún están booteando normalmente.
         """
         last_seen = self.received_heartbeats.get(service, 0)
-        timed_out = (now - last_seen) > self.heartbeat_timeout
+        timed_out = (now - last_seen) > self._get_heartbeat_timeout(service)
 
         try:
             if timed_out:
@@ -538,15 +572,16 @@ class Watchdog:
         for service in self.watchlist:
             last_seen = snapshot.get(service, 0)
             elapsed = now - last_seen
+            timeout = self._get_heartbeat_timeout(service)
 
-            if elapsed > self.heartbeat_timeout:
+            if elapsed > timeout:
                 # Caso A: ¿Se cayó el Líder de los Watchdogs?
                 if service == f"watchdog_{self.leader_id}":
                     # Si el líder no responde, iniciamos elección (si no estamos en proceso de elección)
                     if not self.is_electing and now >= self._next_election_time:
                         logger.warning(
                             f"[{self.replica_id}] TIMEOUT: Current leader 'watchdog_{self.leader_id}' "
-                            f"silent for {elapsed:.2f}s > {self.heartbeat_timeout}s. Triggering election!"
+                            f"silent for {elapsed:.2f}s > {timeout}s. Triggering election!"
                         )
                         # Reprogramamos el próximo chequeo de timeout para no disparar elecciones constantemente
                         self._next_election_time = now + self.election_timeout
@@ -612,6 +647,7 @@ class Watchdog:
 
         def _restart():
             container = self.docker_client.containers.get(service)
+            logging.info(f"[{self.replica_id}] Restarting container '{service}'...")
             container.restart()
 
         self._spawn_revive(service, _restart, action_name="revive")
@@ -634,5 +670,6 @@ if __name__ == "__main__":
         heartbeat_targets=config.heartbeat.targets,
         heartbeat_tcp_port=config.heartbeat_tcp_port,
         log_heartbeat_intervals=config.heartbeat.log_intervals,
+        service_timeouts=os.environ.get("HEARTBEAT_TIMEOUTS"),
     )
     watchdog.start()

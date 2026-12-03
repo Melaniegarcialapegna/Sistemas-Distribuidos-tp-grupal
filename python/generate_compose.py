@@ -615,12 +615,18 @@ def generate_watchdogs(
     initial_grace_period=5.0,
     revive_grace_period=5.0,
     election_timeout=2.0,
+    heartbeat_timeouts=None,
 ):
     if count <= 0:
         return ""
     watchlist_str = ",".join(watchlist)
     targets_str = ",".join(f"watchdog_{j}:{udp_port}" for j in range(count))
     log_env = "\n    - HEARTBEAT_LOG_INTERVALS=1" if log_heartbeats else ""
+    if isinstance(heartbeat_timeouts, dict):
+        timeouts_str = ",".join(f"{k}={v}" for k, v in heartbeat_timeouts.items())
+    else:
+        timeouts_str = (heartbeat_timeouts or "").strip()
+    timeouts_env = f"\n    - HEARTBEAT_TIMEOUTS={timeouts_str}" if timeouts_str else ""
     blocks = []
     for i in range(count):
         blocks.append(f"""  watchdog_{i}:
@@ -638,7 +644,7 @@ def generate_watchdogs(
     - REPLICA_ID={i}
     - TOTAL_WATCHDOGS={count}
     - HEARTBEAT_INTERVAL={heartbeat_interval}
-    - HEARTBEAT_TIMEOUT={heartbeat_timeout}
+    - HEARTBEAT_TIMEOUT={heartbeat_timeout}{timeouts_env}
     - INITIAL_GRACE_PERIOD={initial_grace_period}
     - REVIVE_GRACE_PERIOD={revive_grace_period}
     - ELECTION_TIMEOUT={election_timeout}
@@ -712,6 +718,7 @@ def generate_compose(
     initial_grace_period=5.0,
     revive_grace_period=5.0,
     election_timeout=2.0,
+    heartbeat_timeouts="word_counter=6.0,image_downloader=6.0",
 ):
     inputs = input_files if input_files is not None else (input_file or "/datasets")
     needed_nodes = set()
@@ -809,6 +816,7 @@ def generate_compose(
         initial_grace_period=initial_grace_period,
         revive_grace_period=revive_grace_period,
         election_timeout=election_timeout,
+        heartbeat_timeouts=heartbeat_timeouts,
     )
     if watchdogs_block:
         services.append(watchdogs_block)
@@ -961,6 +969,12 @@ def main():
         default=5.0,
         help="Período de gracia tras reiniciar un contenedor en los watchdogs en segundos (default: 5.0)"
     )
+    parser.add_argument(
+        "--service-timeouts",
+        type=str,
+        default="word_counter=6.0,image_downloader=6.0",
+        help="Timeouts de heartbeat por servicio o prefijo (ej: word_counter=6.0,sum=4.0)"
+    )
 
     args = parser.parse_args()
 
@@ -1092,6 +1106,7 @@ def main():
         initial_grace_period=args.initial_grace_period,
         revive_grace_period=args.revive_grace_period,
         election_timeout=args.election_timeout,
+        heartbeat_timeouts=args.service_timeouts,
     )
 
     # Determinar ruta destino

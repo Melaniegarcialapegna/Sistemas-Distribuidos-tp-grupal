@@ -408,6 +408,38 @@ class TestWatchdog(unittest.TestCase):
                 with self.assertRaises(KeyError):
                     get_watchdog_config()
 
+    def test_service_specific_heartbeat_timeouts(self):
+        wd = Watchdog(
+            rabbitmq_host="localhost",
+            heartbeat_interval=1.0,
+            heartbeat_timeout=2.0,
+            watchlist=["word_counter_0", "word_counter_1", "tokenizer_0"],
+            replica_id=2,
+            total_watchdogs=3,
+            election_timeout=2.0,
+            watchdog_exchange_name="wd_ex",
+            initial_grace_period=0.0,
+            revive_grace_period=0.0,
+            service_timeouts="word_counter=6.0,word_counter_1=8.0",
+            middleware_handler=self.handler,
+            docker_client=self.mock_docker,
+            heartbeat_sender=MagicMock(),
+        )
+        wd.is_leader = True
+        now = time.time()
+        # A 3s de silencio: tokenizer_0 (default 2.0s) expira; word_counter_0 (6.0s) y word_counter_1 (8.0s) no
+        wd.received_heartbeats["tokenizer_0"] = now - 3.0
+        wd.received_heartbeats["word_counter_0"] = now - 3.0
+        wd.received_heartbeats["word_counter_1"] = now - 7.0
+        wd.received_heartbeats["watchdog_0"] = now
+        wd.received_heartbeats["watchdog_1"] = now
+
+        wd._check_timeouts()
+        wd._join_revive_threads(timeout=2.0)
+
+        self.mock_docker.containers.get.assert_called_once_with("tokenizer_0")
+        self.mock_container.restart.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

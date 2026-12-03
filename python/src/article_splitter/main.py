@@ -3,7 +3,7 @@ from common.base_worker import BaseWorker
 from common.eof_coordinator.queue_seq_eof_coordinator import QueueSeqEofCoordinator
 from common.message_protocol import external
 
-
+ARTICLE_COLUMNS = ["name", "url", "date_modified", "sections", "image", "abstract", "in_language"]
 
 HOST = os.environ["RABBITMQ_HOST"]
 INPUT_QUEUE_NAME = os.environ["INPUT_QUEUE_NAME"]

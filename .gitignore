@@ -8,4 +8,4 @@ __pycache__
 .venv/
 python/output/
 python/state/
-snapshot.json
+snapshot.BIN

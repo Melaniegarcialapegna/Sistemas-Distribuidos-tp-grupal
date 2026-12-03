@@ -3,6 +3,7 @@ import os
 import signal
 import socket
 import sys
+import subprocess
 import threading
 import time
 from selectors import DefaultSelector, EVENT_READ
@@ -49,7 +50,6 @@ class Watchdog:
         log_heartbeat_intervals: bool = False,
         service_timeouts: Optional[Any] = None,
         middleware_handler: Optional[MiddlewareHandler] = None,
-        docker_client: Optional[Any] = None,
         heartbeat_sender: Optional[HeartbeatSender] = None,
     ):
         self.rabbitmq_host = rabbitmq_host
@@ -101,11 +101,6 @@ class Watchdog:
             else middleware.RabbitMQHandler(self.rabbitmq_host)
         )
 
-        # Docker client (inyectable para tests o conectado a /var/run/docker.sock)
-        self.docker_client = (
-            docker_client if docker_client is not None else self._init_docker_client()
-        )
-
         # Emisor de Heartbeats propio del Watchdog (por TCP via hilo dedicado interno)
         self.heartbeat_sender = (
             heartbeat_sender
@@ -123,18 +118,6 @@ class Watchdog:
         self._stopping: bool = False
         self._setup_signals()
 
-    def _init_docker_client(self) -> Optional[Any]:
-        import docker # hago el import aca para que no falle si no esta instalado y no se va a usar (ej. en tests de integración sin docker)
-        try:
-            client = docker.DockerClient(base_url="unix://var/run/docker.sock")
-            logger.info("Connected to Docker socket successfully.")
-            return client
-        except Exception as e:
-            logger.warning(
-                f"Could not connect to Docker socket (/var/run/docker.sock): {e}. "
-                "Node revival will be disabled if Docker client is unavailable."
-            )
-            return None
 
     def _setup_signals(self) -> None:
         def _handle_signal(signum, frame):
@@ -425,7 +408,8 @@ class Watchdog:
         Revive un watchdog de mayor ID solo si está detenido o si su heartbeat expiró.
         Evita reiniciar contenedores que aún están booteando normalmente.
         """
-        last_seen = self.received_heartbeats.get(service, 0)
+        with self._hb_lock:
+            last_seen = self.received_heartbeats.get(service, 0)
         timed_out = (now - last_seen) > self._get_heartbeat_timeout(service)
 
         try:
@@ -434,13 +418,7 @@ class Watchdog:
                     f"[{self.replica_id}] Watchdog '{service}' heartbeat timed out. "
                     "Attempting to revive..."
                 )
-                if self.docker_client is not None:
-                    container = self.docker_client.containers.get(service)
-                    container.restart()
-                else:
-                    logger.warning(
-                        f"[{self.replica_id}] Docker client unavailable. Cannot revive '{service}'."
-                    )
+                self._revive_service(service)
             else:
                 logger.info(
                     f"[{self.replica_id}] Watchdog '{service}' is alive (last heartbeat {now - last_seen:.2f}s ago)."
@@ -639,16 +617,10 @@ class Watchdog:
         """Reinicia el contenedor Docker asociado al servicio caído en un hilo separado."""
         if self._stopping:
             return
-        if not self.docker_client:
-            logger.error(
-                f"[{self.replica_id}] Cannot revive '{service}': Docker client unavailable."
-            )
-            return
 
         def _restart():
-            container = self.docker_client.containers.get(service)
             logger.warning(f"[{self.replica_id}] Reviving container '{service}' (last heartbeat timed out). timeout = {self._get_heartbeat_timeout(service)}s")
-            container.restart()
+            subprocess.run(["docker", "restart", service], check=True, capture_output=True, text=True)
 
         self._spawn_revive(service, _restart, action_name="revive")
 

@@ -48,7 +48,7 @@ class TestTLVSerialization(unittest.TestCase):
 
     def test_unsupported_type(self):
         with self.assertRaises(ValueError):
-            serialize_tlv([42, {"key": "value"}])  # dict is unsupported
+            serialize_tlv([42, complex(1, 2)])  # complex numbers are not supported
 
     def test_empty_list(self):
         original_data = []
@@ -118,6 +118,58 @@ class TestTLVSerialization(unittest.TestCase):
         self.assertEqual(len(items), 3)
         self.assertEqual([w.word for w in items], ["apple", "banana", "cherry"])
         self.assertEqual([w.total_count() for w in items], [5, 5, 2])
+
+    def test_serialize_deserialize_dict(self):
+        original_dict = {"key1": 42, "key2": "value", "key3": b'\x01\x02'}
+        serialized_data = serialize_tlv([original_dict])
+        deserialized_data = deserialize_tlv(serialized_data)
+        self.assertEqual(len(deserialized_data), 1)
+        self.assertIsInstance(deserialized_data[0], dict)
+        self.assertEqual(deserialized_data[0], original_dict)
+
+    def test_serialize_deserialize_nested_dict(self):
+        original_dict = {
+            "outer_key": {
+                "inner_key1": 42,
+                "inner_key2": "value",
+                "inner_key3": b'\x01\x02'
+            }
+        }
+        serialized_data = serialize_tlv([original_dict])
+        deserialized_data = deserialize_tlv(serialized_data)
+        self.assertEqual(len(deserialized_data), 1)
+        self.assertIsInstance(deserialized_data[0], dict)
+        self.assertEqual(deserialized_data[0], original_dict)
+
+    def test_serialize_deserialize_dict_with_list(self):
+        original_dict = {
+            "numbers": [1, 2, 3],
+            "words": ["hello", "world"],
+            "bytes": [b'\x00\x01', b'\x02\x03']
+        }
+        serialized_data = serialize_tlv([original_dict])
+        deserialized_data = deserialize_tlv(serialized_data)
+        self.assertEqual(len(deserialized_data), 1)
+        self.assertIsInstance(deserialized_data[0], dict)
+        self.assertEqual(deserialized_data[0], original_dict)
+
+    def test_serialize_deserialize_float(self):
+        original_data = [3.14159, 2.71828, 1.41421]
+        serialized_data = serialize_tlv(original_data)
+        deserialized_data = deserialize_tlv(serialized_data)
+        self.assertEqual(original_data, deserialized_data)
+
+    def test_serialize_deserialize_bool(self):
+        original_data = [True, False, True]
+        serialized_data = serialize_tlv(original_data)
+        deserialized_data = deserialize_tlv(serialized_data)
+        self.assertEqual(original_data, deserialized_data)
+
+    def test_serialize_deserialize_none(self):
+        original_data = [None, None, None]
+        serialized_data = serialize_tlv(original_data)
+        deserialized_data = deserialize_tlv(serialized_data)
+        self.assertEqual(original_data, deserialized_data)
 
 
 class TestInternalMessages(unittest.TestCase):

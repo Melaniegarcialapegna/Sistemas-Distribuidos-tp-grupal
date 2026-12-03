@@ -15,7 +15,7 @@ from .middleware_handler import (
 
 logger = logging.getLogger(__name__)
 
-HEARTBEAT_TIMEOUT = int(os.environ.get("RABBITMQ_HEARTBEAT", 5))  # 5 minutos por defecto
+HEARTBEAT_TIMEOUT = int(os.environ.get("RABBITMQ_HEARTBEAT", 300))  # 5 minutos por defecto
 CONNECT_MAX_ATTEMPTS = int(os.environ.get("RABBITMQ_CONNECT_RETRIES", 10))
 CONNECT_RETRY_DELAY = float(os.environ.get("RABBITMQ_CONNECT_RETRY_DELAY", 0.5))
 PREFETCH_COUNT = int(os.environ.get("RABBITMQ_PREFETCH_COUNT", 20))

@@ -7,3 +7,5 @@ __pycache__
 .log
 .venv/
 python/output/
+python/state/
+snapshot.json
